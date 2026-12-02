@@ -13,7 +13,7 @@ from fastapi.responses import PlainTextResponse
 # from langchain.prompts import PromptTemplate
 # from langchain.schema import HumanMessage, SystemMessage
 
-from structurizr_utils.functions.api import ApiLoader
+from structurizr_utils.utils.api_loader import ApiLoader
 from . import log_endpoint_call, log_key_milestone, log_error_with_details, log_function_entry, log_function_exit
 
 router = APIRouter()
@@ -30,7 +30,7 @@ class ErrorDetail(BaseModel):
 #         model="RuadaptQwen", 
 #         temperature=0,
 #         api_key=os.getenv("OPENAI_API_KEY"),
-#         base_url="http://ta-dev.apps.yd-kt05.vimpelcom.ru/api/v1"
+#         base_url="http://ta/api/v1"
 #     )
 #     template = """
 #             Как разработчик REST API сформируй метрики для REST end-point.

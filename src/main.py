@@ -7,11 +7,14 @@ import warnings
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-# Добавляем корень репозитория в sys.path, чтобы был виден пакет
-# src_fitness_functions, который лежит рядом с пакетом src/.
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, _PROJECT_ROOT)
+# Все исходники лежат в src/: добавляем и его, и корень репозитория,
+# чтобы пакеты src_fitness_functions/routers/structurizr_utils были видны
+# при любом способе запуска.
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_ROOT = os.path.dirname(_SRC_DIR)
+for _path in (_PROJECT_ROOT, _SRC_DIR):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -21,9 +24,11 @@ from prometheus_client import Counter, Histogram, REGISTRY, generate_latest
 from requests.packages.urllib3.exceptions import InsecureRequestWarning
 
 from routers import fitness_functions, integraion, terraform, workspace
+from routers.errors import ServiceError, service_error_handler
 from src_fitness_functions.api import health as ff_health_router
 from src_fitness_functions.api import (
     ff_adr_01 as ff_adr_01_router,
+    ff_adr_02 as ff_adr_02_router,
     ff_api_01 as ff_api_01_router,
     ff_api_02 as ff_api_02_router,
     ff_api_03 as ff_api_03_router,
@@ -38,12 +43,16 @@ from src_fitness_functions.api import (
     ff_ctx_01 as ff_ctx_01_router,
     ff_ctx_02 as ff_ctx_02_router,
     ff_ctx_03 as ff_ctx_03_router,
+    ff_cx_01 as ff_cx_01_router,
+    ff_cx_02 as ff_cx_02_router,
+    ff_cx_03 as ff_cx_03_router,
     ff_dep_01 as ff_dep_01_router,
     ff_dep_02 as ff_dep_02_router,
     ff_dep_03 as ff_dep_03_router,
     ff_dep_04 as ff_dep_04_router,
     ff_ea_0001 as ff_ea_0001_router,
     ff_git_01 as ff_git_01_router,
+    ff_pg_01 as ff_pg_01_router,
     ff_sq_01 as ff_sq_01_router,
     ff_sq_02 as ff_sq_02_router,
     ff_tech_01 as ff_tech_01_router,
@@ -91,6 +100,8 @@ app: FastAPI = FastAPI(
     description="API для управления шагами архитектурного конвейера",
     lifespan=lifespan
 )
+
+app.add_exception_handler(ServiceError, service_error_handler)
 
 
 @app.middleware("http")
@@ -149,6 +160,7 @@ app.include_router(integraion.router)
 # Роутеры из пакета src_fitness_functions
 app.include_router(ff_health_router.router)  # GET /health — liveness FF API
 app.include_router(ff_adr_01_router.router)  # ADR.01 — наличие хотя бы одного ADR
+app.include_router(ff_adr_02_router.router)  # ADR.02 — ADR реализуют назначенные НФТ (LLM)
 app.include_router(ff_api_01_router.router)  # API.01 — у приложения есть опубликованные API
 app.include_router(ff_api_02_router.router)  # API.02 — для некоторых методов определён SLA
 app.include_router(ff_api_03_router.router)  # API.03 — для всех TC есть спецификация
@@ -163,12 +175,16 @@ app.include_router(ff_cpb_05_router.router)  # CPB.05 — качество оп�
 app.include_router(ff_ctx_01_router.router)  # CTX.01 — создана диаграмма контекста
 app.include_router(ff_ctx_02_router.router)  # CTX.02 — связи на контексте подписаны
 app.include_router(ff_ctx_03_router.router)  # CTX.03 — связи на контексте с технологией взаимодействия
+app.include_router(ff_cx_01_router.router)  # CX.01 — взаимодействие пользователя с системой
+app.include_router(ff_cx_02_router.router)  # CX.02 — технологии UI (список label из export_technology)
+app.include_router(ff_cx_03_router.router)  # CX.03 — TC в контейнерах, связанных с Person; связка с шагами CJ — заглушка
 app.include_router(ff_dep_01_router.router)  # DEP.01 — есть хотя бы один Deployment Environment
 app.include_router(ff_dep_02_router.router)  # DEP.02 — есть хотя бы одна deployment-диаграмма
 app.include_router(ff_dep_03_router.router)  # DEP.03 — DeploymentEnvironment ссылается на CMDB
 app.include_router(ff_dep_04_router.router)  # DEP.04 — макросегментация Protected/DMZ и зоны
 app.include_router(ff_ea_0001_router.router)  # EA.0001 — внешние сервисы в архитектуре (EA)
 app.include_router(ff_git_01_router.router)  # GIT.01 — в модели указан git-репозиторий
+app.include_router(ff_pg_01_router.router)  # PG.01 — PostgreSQL в критичных приложениях (0–3)
 app.include_router(ff_sq_01_router.router)  # SQ.01 — для TC указаны sequence-диаграммы
 app.include_router(ff_sq_02_router.router)  # SQ.02 — вызовы содержат HTTP-запросы
 app.include_router(ff_tech_01_router.router)  # TECH.01 — технологии продукта в техрадаре
@@ -234,7 +250,7 @@ if __name__ == "__main__":
     
     # Настройка логгера для роутеров
     router_logger: logging.Logger = logging.getLogger("router")
-    router_logger.setLevel(logging.INFO)
+    router_logger.setLevel(logging.DEBUG)
     
     # Создаем фильтр для исключения /actuator/prometheus из логов
     class ExcludePrometheusFilter(logging.Filter):

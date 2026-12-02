@@ -6,8 +6,8 @@
 1. Перед загрузкой `src/main.py` выставляются env-переменные, которые
    обязательны на этапе импорта модуля `src/structurizr.py`
    (`ONPREMISES_PASSWORD`, `URL_ONPREMISES_*`).
-2. В sys.path добавляются `src/` (для `routers`, `structurizr_utils`, `structurizr`)
-   и корень репозитория (для пакета `src_fitness_functions`).
+2. В sys.path добавляются `src/` (для `routers`, `structurizr_utils`,
+   `structurizr`, `src_fitness_functions`) и корень репозитория.
 3. Поднимается FastAPI-приложение из `src/main.py` (через `import main`) и
    оборачивается в `TestClient`.
 4. Внешние сервисы (Document Service, BeeAtlas, Structurizr CLI, Vega VPS,
@@ -36,8 +36,13 @@ os.environ.setdefault("URL_PRODUCTS", "https://products.test")
 os.environ.setdefault("URL_DOCUMENTS", "https://documents.test")
 os.environ.setdefault("URL_VEGA", "https://vega.test")
 os.environ.setdefault("URL_TECHRADAR", "https://techradar.test")
+os.environ.setdefault("URL_TECHRADAR_UI", "https://techradar-ui.test")
 os.environ.setdefault("CAPABILITY_API_URL", "https://capability.test")
 os.environ.setdefault("GATEWAY_URL", "https://gateway.test")
+os.environ.setdefault("URL_BEEATLAS", "https://beeatlas.test")
+os.environ.setdefault("URL_TCQUALITY", "https://tcquality.test")
+os.environ.setdefault("RABBIT_HOSTS", "rabbit.test")
+os.environ.setdefault("IDM_FREEIPA_CMDB", "")
 os.environ.setdefault("API_KEY", "test-api-key")
 os.environ.setdefault("API_SECRET", "test-api-secret")
 # Явно гасим URL_SPARX, чтобы не уходить в Sparx из fitness_check.
@@ -77,7 +82,19 @@ def project_root() -> Path:
 
 @pytest.fixture(scope="session")
 def workspace_json() -> Dict[str, Any]:
-    """Фикстурный workspace.json из tests/ (источник для подмены CLI-конвертации)."""
+    """Фикстурный workspace.json из tests/ (источник для подмены CLI-конвертации).
+
+    Если ``tests/workspace.json`` не сгенерирован — возвращает минимальную модель
+    (только ``workspace_cmdb``), чтобы сессионный setUp не падал на FileNotFoundError.
+    """
+    if not WORKSPACE_JSON_PATH.exists():
+        return {
+            "model": {
+                "properties": {"workspace_cmdb": "fdmshowcaseapp"},
+                "people": [],
+                "softwareSystems": [],
+            }
+        }
     with open(WORKSPACE_JSON_PATH, encoding="utf-8") as f:
         return json.load(f)
 
@@ -127,6 +144,20 @@ class FakeDocumentStore:
 @pytest.fixture
 def document_store() -> FakeDocumentStore:
     return FakeDocumentStore()
+
+
+@pytest.fixture(autouse=True)
+def _clear_document_cache() -> None:
+    """Сброс глобального read-through кеша workspace-документов между тестами.
+
+    ``document_store`` — функция-scoped (id начинаются с 1000 в каждом тесте),
+    поэтому без очистки кеша по ``doc_id`` следующий тест получил бы чужой документ.
+    """
+    from src_fitness_functions.api import document_cache
+
+    document_cache._cache.clear()
+    yield
+    document_cache._cache.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +218,7 @@ def patch_external_services(
     # Эти атрибуты импортированы в роутеры через `from ... import ...`,
     # поэтому патчим их по месту использования.
     monkeypatch.setattr("routers.workspace.upload_workspace_json", fake_upload_workspace_json)
+    monkeypatch.setattr("routers.workspace.get_document", fake_get_document)
     monkeypatch.setattr("routers.fitness_functions.get_document", fake_get_document)
     monkeypatch.setattr("routers.terraform.get_document", fake_get_document)
     # Source-of-truth тоже подменяем — на случай других импортов.
@@ -247,12 +279,18 @@ def patch_external_services(
     monkeypatch.setattr("structurizr_utils.models.models_product.patch_product", lambda cmdb, product: True)
 
     monkeypatch.setattr("routers.workspace.publish_default_workspace", lambda *a, **kw: True)
+    monkeypatch.setattr("routers.workspace.publish_json_workspace", lambda *a, **kw: True)
     monkeypatch.setattr("routers.fitness_functions.publish_json_workspace", lambda *a, **kw: True)
 
     # ---- Fitness checks ----
-    # safe_execution возвращает пустой список — checks не запускаются,
-    # FitnessFunctionClient.post_fitness_functions получает пустой список.
-    monkeypatch.setattr("routers.fitness_functions.safe_execution", lambda *a, **kw: [])
+    # Проверки и публикация архитектуры подменяются: эндпоинты не ходят во
+    # внешние сервисы, а FitnessFunctionClient получает пустой список.
+    monkeypatch.setattr(
+        "routers.fitness_functions.collect_fitness_statuses", lambda *a, **kw: []
+    )
+    monkeypatch.setattr(
+        "routers.fitness_functions.publish_architecture_data", lambda *a, **kw: None
+    )
 
     class FakeFitnessFunctionClient:
         def post_fitness_functions(self, **kwargs):
@@ -261,7 +299,10 @@ def patch_external_services(
         def get_fitness_functions(self, *args, **kwargs):
             return {}
 
-    monkeypatch.setattr("routers.fitness_functions.FitnessFunctionClient", FakeFitnessFunctionClient)
+    monkeypatch.setattr(
+        "structurizr_utils.publishing.assessments.FitnessFunctionClient",
+        FakeFitnessFunctionClient,
+    )
 
     # ---- Terraform / Vega VPS ----
     fake_hcl = (
@@ -295,8 +336,6 @@ def patch_external_services(
 
         def post(self, path: str, data=None, **kwargs):
             return {"status": "ok"}
-
-    monkeypatch.setattr("src_fitness_functions.api.ff_adr_01.HTTPClient", FakeHTTPClient)
 
     return {
         "document_store": document_store,

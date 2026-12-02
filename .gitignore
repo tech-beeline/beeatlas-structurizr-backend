@@ -30,6 +30,10 @@ var/
 .env
 .env_*
 
+reports/
+scripts/
+test_adr02_batch.py
+
 # PyInstaller
 #  Usually these files are written by a python script from a template
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
@@ -122,3 +126,5 @@ install_cert.sh
 Dockerfile.test
 structurizr.vimpelcom.ru.pem
 .gitnexus
+test.txt
+structurizr-553694455-workspace.json

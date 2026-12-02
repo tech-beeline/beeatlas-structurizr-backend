@@ -6,11 +6,8 @@ import logging
 import json
 from datetime import datetime
 
-# https://fdm-products-dev-eafdmmart.apps.yd-m6-kt22.vimpelcom.ru/v2/api-docs
-# https://fdm-products-dev-eafdmmart.apps.yd-m6-kt22.vimpelcom.ru/swagger-ui/index.html
-# https://fdm-products-prod-eafdmmart.apps.yd-m3-k21.vimpelcom.ru
-# URL_PRODUCT = os.getenv(key='URL_PRODUCTS', default='https://fdm-products-dev-eafdmmart.apps.yd-m6-kt22.vimpelcom.ru')
-URL_PRODUCT = os.getenv(key='URL_PRODUCTS', default='https://fdm-products-prod-eafdmmart.apps.yd-m3-k21.vimpelcom.ru')
+
+URL_PRODUCT = os.getenv(key='URL_PRODUCTS')
 
 class ApiSecretDTO(BaseModel):
     api_secret: str
@@ -179,7 +176,7 @@ class DiscoveredParameter(BaseModel):
 
 
 class DiscoveredInterface(BaseModel):
-    apiId: int
+    apiId: Optional[int]
     apiLink: Optional[str] = None
     connectedInterface: Optional['Interface'] = None
     connectionInterfaceId: Optional[int] = None
@@ -187,7 +184,7 @@ class DiscoveredInterface(BaseModel):
     createdDate: Optional[str] = None
     deletedDate: Optional[str] = None
     description: Optional[str] = None
-    externalId: int
+    externalId: str
     id: int
     name: Optional[str] = None
     operations: List[DiscoveredOperation]
@@ -753,8 +750,7 @@ def put_product_relations(cmdb: str, relations: ProductRelationsNewRequestDTO, f
     relations_list = [relation.model_dump() for relation in relations.relations]
     json_request = json.dumps(relations_list)
 
-    # logging.info(f'# Relations list {json_request.encode(
-    #     'utf-8')}')
+    # logging.info(f"# Relations list {json_request.encode('utf-8')}")
     
     # return
     logging.info(f"PUT {url}")

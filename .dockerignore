@@ -3,7 +3,6 @@
 .gitignore
 .gitlab-ci
 
-certs/*.crt
 
 # Python
 __pycache__

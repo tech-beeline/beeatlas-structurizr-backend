@@ -1,188 +1,88 @@
 # Copyright (c) 2024 PJSC VimpelCom
 import os
-import json
-import requests
-import tempfile
-import base64
-import logging
-from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import JSONResponse
 from json.decoder import JSONDecodeError
-from pydantic import BaseModel
-from typing import Dict
+from typing import Any, Dict, Optional
 
 from structurizr_utils.models.model_documents import get_document
-from structurizr_utils.models.models_product import Product, get_product,FitnessFunctionClient
-from structurizr_utils.functions.objects import safe_execution
-from structurizr_utils.functions.adr import check_adr
-from structurizr_utils.functions.api import check_api
-from structurizr_utils.functions.capability import check_capability
-from structurizr_utils.functions.context import check_context
-from structurizr_utils.functions.container import check_container
-from structurizr_utils.functions.technology import check_technology
-from structurizr_utils.functions.sequences import check_sequences
-from structurizr_utils.functions.deployment import check_deployment
-from structurizr_utils.functions.patterns import check_patterns
+from structurizr_utils.models.models_product import get_product
 from structurizr_utils.utils.utils import get_workspace_cmdb
-from structurizr_utils.functions.ea_0001 import check_ea_0001
-from structurizr import url_onpremises_base
-from . import log_endpoint_call, log_key_milestone, log_error_with_details, log_function_entry, log_function_exit
-from routers.utils import DSLWorkspace, convert_dsl2json, decode_base64, ValidationError, ErrorDetail
+from structurizr_utils.publishing.assessments import (
+    post_assessments_to_sparx,
+    post_results_to_ff_manager,
+)
+from structurizr_utils.publishing.legacy import (
+    collect_fitness_statuses,
+    publish_architecture_data,
+)
+from structurizr_utils.publishing.workspace import publish_json_workspace
+from . import log_endpoint_call, log_key_milestone, log_error_with_details
+from routers.errors import (
+    BEEATLAS_UNAVAILABLE,
+    CMDB_EXTRACTION_FAILED,
+    DOCUMENT_NOT_FOUND,
+    DOCUMENT_SERVICE_UNAVAILABLE,
+    ErrorDetails,
+    INTERNAL_CHECKS_ERROR,
+    INTERNAL_PUBLISH_ERROR,
+    INVALID_DOCUMENT_JSON,
+    MISSING_CMDB,
+    PRODUCT_NOT_FOUND,
+    WORKSPACE_NOT_CONFIGURED,
+    ServiceError,
+)
+from routers.utils import (
+    convert_dsl2json,
+    decode_base64,
+    SuccessResponse,
+)
 
 router = APIRouter()
 
-# Модели для ошибок
-class ErrorDetail(BaseModel):
-    detail: str
 
-class SuccessResponse(BaseModel):
-    details: str
-    workspace_id: str = None
-    dashboard: str = None
-
-
-def publish_json_workspace(cmdb: str, workspace_id : int, structurizrApiKey : str, structurizrApiSecret: str,  product_json : dict) -> bool:
-    log_function_entry("publish_json_workspace", cmdb=cmdb, workspace_id=workspace_id)
-    
-    log_key_milestone(f"Publishing JSON workspace for {cmdb}")
-
+def _load_document(doc_id: int) -> dict:
+    """Загружает документ, возвращая пользователю понятную ошибку."""
     try:
-        filename = tempfile.gettempdir() +f'/workspace_{cmdb}.json'
-        
-        log_key_milestone(f"Writing workspace JSON to {filename}")
-        
-        with open(filename,'w') as f:
-            f.write(json.dumps(product_json,ensure_ascii=False))
-
-        command  = "/usr/local/structurizr-cli/structurizr.sh "
-        command += "push -url "+url_onpremises_base+" "
-        command += "-id "+ str(workspace_id) + " "
-        command += "-key "+structurizrApiKey+" "
-        command += "-secret "+structurizrApiSecret+" "
-        command += "-workspace "+filename
-        command += " -merge false"
-        
-        log_key_milestone(f"Executing CLI command for workspace {workspace_id}")
-        
-        result = False
-        if os.system(command) == 0:
-            result = True
-            log_key_milestone(f"CLI command successful for workspace {workspace_id}")
-
-        if os.path.exists(filename):
-            os.remove(filename)
-            log_key_milestone(f"Temporary file {filename} removed")
-        
-        log_function_exit("publish_json_workspace", result=result)
-        return result
-        
-    except Exception as e:
-        log_error_with_details(e, "publish_json_workspace", {"cmdb": cmdb, "workspace_id": workspace_id})
-        log_function_exit("publish_json_workspace", result=False)
-        return False
-    
-# Метода публикации архитектуры в Structurizr
-@router.post(
-    "/api/v1/workspace/{docId}",
-    response_model=SuccessResponse,
-    responses={
-        201: {
-            "description": "Workspace успешно опубликован в Structurizr",
-            "content": {
-                "application/json": {
-                    "example": {"details": "Ok", "workspace_id": "123"}
-                }
-            }
-        },
-        400: {
-            "description": "Некорректная структура JSON или отсутствует CMDB код",
-            "model": ErrorDetail,
-            "content": {
-                "application/json": {
-                    "example": {"detail": "Can't find CMDB code in workspace.json"}
-                }
-            }
-        },
-        404: {
-            "description": "Документ не найден или продукт не найден в BeeAtlas",
-            "model": ErrorDetail,
-            "content": {
-                "application/json": {
-                    "example": {"detail": "Product with code PRODUCT_CODE not found in BeeAtlas"}
-                }
-            }
-        },
-        503: {
-            "description": "Ошибка сервиса документов",
-            "model": ErrorDetail,
-            "content": {
-                "application/json": {
-                    "example": {"detail": "Error calling document service"}
-                }
-            }
-        }
-    }
-)
-@log_endpoint_call
-def upload_workspace_structurizr(docId: int):
-    log_key_milestone(f"Starting workspace upload process for document {docId}")
-    
-    # load document
-    log_key_milestone("Loading document from service")
-    try:
-        data = get_document(document_id=docId)
-        log_key_milestone("Document loaded successfully")
+        return get_document(document_id=doc_id)
     except HTTPException as e:
-        log_key_milestone(f"HTTP error loading document: {e.status_code}", level="error")
-        raise e
+        if e.status_code == 404:
+            raise ServiceError(404, DOCUMENT_NOT_FOUND.format(doc_id=doc_id))
+        log_error_with_details(e, "document_loading", {"docId": doc_id})
+        raise ServiceError(503, DOCUMENT_SERVICE_UNAVAILABLE)
     except JSONDecodeError as e:
-        log_key_milestone(f"JSON decode error: {e}", level="error")
-        raise HTTPException(status_code=400, detail=f"{e}")
-    except Exception as ex:
-        log_error_with_details(ex, "document_loading", {"docId": docId})
-        raise HTTPException(status_code=503, detail=f"Error calling document service {ex}")
+        log_error_with_details(e, "document_parsing", {"docId": doc_id})
+        raise ServiceError(400, INVALID_DOCUMENT_JSON)
+    except Exception as e:
+        log_error_with_details(e, "document_loading", {"docId": doc_id})
+        raise ServiceError(503, DOCUMENT_SERVICE_UNAVAILABLE)
 
-    # get cmdb_code from document
-    log_key_milestone("Extracting CMDB code from document")
+
+def _extract_cmdb(data: dict) -> str:
+    """Извлекает CMDB-код или объясняет, что именно не так в модели."""
     try:
         cmdb = get_workspace_cmdb(data)
-        if cmdb is None or cmdb=="":
-            log_key_milestone("CMDB code not found in workspace.json", level="error")
-            raise HTTPException(status_code=400, detail=f"Can't find CMDB code in workspace.json")
-        log_key_milestone(f"CMDB code extracted: {cmdb}")
-    except Exception as ex:
-        log_error_with_details(ex, "cmdb_extraction", {"docId": docId, "data": str(data)[:200]})
-        raise HTTPException(status_code=400, detail=f"Wrong json structure {ex}")
-
-    log_key_milestone(f"Loading product {cmdb} from BeeAtlas")
-    product_beeatlas = get_product(cmdb)
-    if product_beeatlas is None:
-        log_key_milestone(f"Product with code {cmdb} not found in BeeAtlas", level="error")
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not found in BeeAtlas")
-    
-    if product_beeatlas.structurizrApiUrl is None:
-        log_key_milestone(f"Product {cmdb} does not have structurizrApiUrl", level="error")
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not have structurizrApiUrl")
-    
-    try:
-        id = product_beeatlas.structurizrApiUrl.split('/')[-1]
-        log_key_milestone(f"Extracted workspace ID: {id}")
-
-        log_key_milestone("Publishing JSON workspace to Structurizr")
-        if not publish_json_workspace(cmdb= product_beeatlas.alias,
-                               workspace_id=id, 
-                               structurizrApiKey = product_beeatlas.structurizrApiKey,
-                               structurizrApiSecret = product_beeatlas.structurizrApiSecret,
-                               product_json=data):
-            return JSONResponse(status_code=409, content={"details": f"Error publish to Structurizr OnPremises {url_onpremises_base}","workspace_id":id})
-        
-        log_key_milestone("Workspace published successfully")
-        return JSONResponse(status_code=201, content={"details": "Ok","workspace_id":id})
-        
     except Exception as e:
-        log_error_with_details(e, "workspace_validation", {"docId": docId, "cmdb": cmdb, "workspace_id": id})
-        raise HTTPException(status_code=400, detail=f"Error validating workspace")
+        log_error_with_details(e, "cmdb_extraction", {})
+        raise ServiceError(400, CMDB_EXTRACTION_FAILED)
+    if cmdb is None or cmdb == "":
+        raise ServiceError(400, MISSING_CMDB)
+    return cmdb
+
+
+def _load_product(cmdb: str):
+    """Загружает продукт или объясняет, что нужно исправить архитектору."""
+    try:
+        product = get_product(cmdb)
+    except Exception as e:
+        log_error_with_details(e, "product_loading", {"cmdb": cmdb})
+        raise ServiceError(503, BEEATLAS_UNAVAILABLE)
+    if product is None:
+        raise ServiceError(404, PRODUCT_NOT_FOUND.format(cmdb=cmdb))
+    if product.structurizrApiUrl is None:
+        raise ServiceError(404, WORKSPACE_NOT_CONFIGURED.format(cmdb=cmdb))
+    return product
+
 
 # Метода публикации архитектуры в ФДМ
 @router.post(
@@ -199,28 +99,28 @@ def upload_workspace_structurizr(docId: int):
         },
         400: {
             "description": "Ошибка валидации workspace",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Can't find CMDB code in workspace.json"}
+                    "example": {"details": "В workspace не найден код CMDB. Добавьте в model.properties свойство workspace_cmdb и повторите публикацию."}
                 }
             }
         },
         404: {
             "description": "Документ или продукт не найден",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Product with code PRODUCT_CODE not found in BeeAtlas"}
+                    "example": {"details": "Продукт с кодом PRODUCT_CODE не найден в BeeAtlas. Проверьте код CMDB."}
                 }
             }
         },
         503: {
-            "description": "Ошибка сервиса документов",
-            "model": ErrorDetail,
+            "description": "Внутренняя ошибка публикации или недоступность внешнего сервиса",
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Error calling document service"}
+                    "example": {"details": "Сервис документов недоступен. Повторите попытку позже или обратитесь в поддержку."}
                 }
             }
         }
@@ -228,59 +128,27 @@ def upload_workspace_structurizr(docId: int):
 )
 @log_endpoint_call
 def upload_workspace_fdm(docId: int):
-    # load document
-    data = None
-    try:
-        log_key_milestone(f"Loading document id {docId}")
-        data = get_document(document_id=docId)
-        
-    except HTTPException as e:
-        raise e
-    except JSONDecodeError as e:
-        raise HTTPException(status_code=400, detail=f"{e}")
-    except Exception as ex:
-        log_error_with_details(ex, "document_loading", {"docId": docId})
-        raise HTTPException(status_code=503, detail=f"Error calling document service {ex}")
+    log_key_milestone(f"Loading document id {docId}")
+    data = _load_document(docId)
 
-    # get cmdb_code from document
     log_key_milestone("Extracting CMDB code from document")
-    try:
-        cmdb = get_workspace_cmdb(data)
-        if cmdb is None or cmdb=="":
-            raise HTTPException(status_code=400, detail=f"Can't find CMDB code in workspace.json")
-    except Exception as ex:
-        raise HTTPException(status_code=400, detail=f"Wrong json structure {ex}")
+    cmdb = _extract_cmdb(data)
 
     log_key_milestone(f"Loading product {cmdb}")
-    product_beeatlas = get_product(cmdb)
-    if product_beeatlas is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not found in BeeAtlas")
-    
-    if product_beeatlas.structurizrApiUrl is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not have structurizrApiUrl")
+    product_beeatlas = _load_product(cmdb)
 
     log_key_milestone(f"Starting fitness check for {cmdb}")
-    result = list()
-    url_sparx = os.getenv("URL_SPARX",None)
+    url_sparx = os.getenv("URL_SPARX", None)
     product_id = product_beeatlas.id
 
     if url_sparx:
         url_sparx = url_sparx.rstrip("/")
 
     try:
-        share_url = product_beeatlas.structurizrApiUrl
-        result.extend(safe_execution(check_context,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_capability,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_technology,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_sequences,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_deployment,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_container,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_adr,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_api,cmdb,data,url_sparx,share_url, True,False,product_id))
-        result.extend(safe_execution(check_patterns, cmdb, data, url_sparx, share_url, True,product_id))
+        publish_architecture_data(data=data, cmdb=cmdb, product_id=product_id, url_sparx=url_sparx)
     except Exception as e:
         log_error_with_details(e, "fitness_check_execution", {"cmdb": cmdb, "docId": docId})
-        raise HTTPException(status_code=400, detail=f"Error validating workspace")
+        raise ServiceError(503, INTERNAL_PUBLISH_ERROR)
 
     return JSONResponse(status_code=201, content={"details": "Ok"})
 
@@ -301,205 +169,129 @@ def upload_workspace_fdm(docId: int):
         },
         400: {
             "description": "Ошибка валидации workspace",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Can't find CMDB code in workspace"}
+                    "example": {"details": "В workspace не найден код CMDB. Добавьте в model.properties свойство workspace_cmdb и повторите публикацию."}
                 }
             }
         },
         404: {
             "description": "Документ или продукт не найден",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Product with code PRODUCT_CODE not found in BeeAtlas"}
+                    "example": {"details": "Продукт с кодом PRODUCT_CODE не найден в BeeAtlas. Проверьте код CMDB."}
                 }
             }
         },
         503: {
-            "description": "Ошибка сервиса документов",
-            "model": ErrorDetail,
+            "description": "Внутренняя ошибка публикации или недоступность внешнего сервиса",
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Error calling document service"}
+                    "example": {"details": "Сервис документов недоступен. Повторите попытку позже или обратитесь в поддержку."}
                 }
             }
         }
     }
 )
 @log_endpoint_call
-def dsl2fdm(dsl_workspace : DSLWorkspace):
-    # check if workspace exist
+def dsl2fdm(dsl_workspace: Optional[Dict[str, Any]] = Body(default=None)):
     log_key_milestone("Check DSL existance")
     if dsl_workspace is None:
-        raise HTTPException(status_code=400, detail={"valid": "false","error" : "Передан пустой запрос"})
-    
-    # check if workspace key exists and not None
+        raise ServiceError(
+            400, "Передан пустой запрос. Укажите workspace в кодировке base64."
+        )
+
     log_key_milestone("Check Workspace in DSL")
     if "workspace" not in dsl_workspace or dsl_workspace["workspace"] is None:
-        raise HTTPException(status_code=400, detail={"valid": "false","error" : "Передан пустой workspace"})
+        raise ServiceError(
+            400, "В запросе отсутствует поле workspace с DSL в кодировке base64."
+        )
 
     log_key_milestone("Check DSL Empty")
-    if len(dsl_workspace["workspace"].strip())==0:
-        raise HTTPException(status_code=400, detail={"valid": "false","error" : "Передан пустой workspace"})
+    if len(dsl_workspace["workspace"].strip()) == 0:
+        raise ServiceError(
+            400, "Передан пустой workspace. Укажите DSL в кодировке base64."
+        )
 
-    # check if workspace base64 encoded
     log_key_milestone("Decoding base64 encoded workspace")
-    dsl_workspace_decoded = decode_base64(dsl_workspace["workspace"],"utf-8", False)
+    dsl_workspace_decoded = decode_base64(dsl_workspace["workspace"], "utf-8", False)
 
-    if dsl_workspace_decoded == None:
-        raise HTTPException(status_code=400, detail={"valid": "false","error" : "Переданная строка не является base64 закодированной UTF-8 строкой"})
+    if dsl_workspace_decoded is None:
+        raise ServiceError(
+            400, "Поле workspace должно быть строкой base64 с DSL в кодировке UTF-8."
+        )
 
-    data_result = convert_dsl2json(dsl = dsl_workspace_decoded)
+    try:
+        data_result = convert_dsl2json(dsl=dsl_workspace_decoded)
+    except Exception as e:
+        log_error_with_details(e, "dsl_conversion", {})
+        raise ServiceError(503, INTERNAL_PUBLISH_ERROR)
 
     if data_result.get("errors"):
-        raise HTTPException(status_code=400, detail={"valid": "false","error" : data_result.get("errors")})
+        log_key_milestone(
+            f"DSL conversion failed: {data_result.get('errors')}", level="error"
+        )
+        raise ServiceError(
+            400,
+            "Не удалось преобразовать DSL в модель Structurizr. Проверьте синтаксис DSL.",
+        )
 
     data = data_result.get("json")
-    # get cmdb_code from document
     log_key_milestone("Extracting CMDB code from document")
-    try:
-        cmdb = get_workspace_cmdb(data)
-        if cmdb is None or cmdb=="":
-            raise HTTPException(status_code=400, detail=f"Can't find CMDB code in workspace.json")
-    except Exception as ex:
-        raise HTTPException(status_code=400, detail=f"Wrong json structure {ex}")
+    cmdb = _extract_cmdb(data)
 
     log_key_milestone(f"Loading product {cmdb}")
-    product_beeatlas = get_product(cmdb)
-    if product_beeatlas is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not found in BeeAtlas")
-    
-    if product_beeatlas.structurizrApiUrl is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not have structurizrApiUrl")
+    product_beeatlas = _load_product(cmdb)
 
     log_key_milestone(f"Starting fitness check for {cmdb}")
-    result = list()
-    url_sparx = os.getenv("URL_SPARX",None)
+    url_sparx = os.getenv("URL_SPARX", None)
     product_id = product_beeatlas.id
 
     if url_sparx:
         url_sparx = url_sparx.rstrip("/")
 
     try:
-        share_url = product_beeatlas.structurizrApiUrl
-        result.extend(safe_execution(check_context,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_capability,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_technology,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_sequences,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_deployment,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_container,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_adr,cmdb,data,url_sparx,share_url, True,product_id))
-        result.extend(safe_execution(check_api,cmdb,data,url_sparx,share_url, True,False,product_id))
-        result.extend(safe_execution(check_patterns, cmdb, data, url_sparx, share_url, True,product_id))
+        publish_architecture_data(data=data, cmdb=cmdb, product_id=product_id, url_sparx=url_sparx)
     except Exception as e:
         log_error_with_details(e, "fitness_check_execution", {"cmdb": cmdb})
-        raise HTTPException(status_code=400, detail=f"Error validating workspace")
-    
-    try:
-        id = product_beeatlas.structurizrApiUrl.split('/')[-1]
-        log_key_milestone(f"Extracted workspace ID: {id}")
+        raise ServiceError(503, INTERNAL_PUBLISH_ERROR)
 
+    workspace_id = product_beeatlas.structurizrApiUrl.split('/')[-1]
+    log_key_milestone(f"Extracted workspace ID: {workspace_id}")
+
+    try:
         log_key_milestone("Publishing JSON workspace to Structurizr")
         if not publish_json_workspace(cmdb= product_beeatlas.alias,
-                               workspace_id=int(id), 
+                               workspace_id=int(workspace_id),
                                structurizrApiKey = product_beeatlas.structurizrApiKey,
                                structurizrApiSecret = product_beeatlas.structurizrApiSecret,
                                product_json=data):
-            return JSONResponse(status_code=409, content={"details": f"Error publish to Structurizr OnPremises {url_onpremises_base}","workspace_id":id})
-        
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "details": INTERNAL_PUBLISH_ERROR,
+                    "workspace_id": workspace_id,
+                },
+            )
+
         log_key_milestone("Workspace published successfully")
-        return JSONResponse(status_code=201, content={"details": "Ok","workspace_id":id})
-        
+        return JSONResponse(
+            status_code=201,
+            content={"details": "Ok", "workspace_id": workspace_id},
+        )
+
+    except ServiceError:
+        raise
     except Exception as e:
-        log_error_with_details(e, "workspace_publications", {"key": product_beeatlas.structurizrApiKey, "cmdb": cmdb, "workspace_id": id})
-        raise HTTPException(status_code=400, detail=f"Error publish workspace to structurizr")
-        
-    if result:
-        log_key_milestone(f'Dashboard::Отправляем {len(result)} результатов проверок в backend для CMDB: {cmdb}')
-        
-        try: 
-            for f in result:
-                gmt_plus_3 = timezone(timedelta(hours=3))
-                current_time = datetime.now(gmt_plus_3)
-                status = 0
-                if not f["isCheck"]:
-                    status = 404
-
-                assesment_data = {
-                    "system_code": cmdb,
-                    "fitness_function_code": f["code"],
-                    "assessment_date": current_time.strftime("%Y-%m-%d %H:%M:%S %Z"),
-                    "assessment_description": f["assessmentDescription"],
-                    "status": status,
-                    "result_details": f["resultDetails"]
-                    }
-                # Формирование URL для отправки результатов
-                url: str = f"{url_sparx}/api/v4/systems/{cmdb}/assessments"
-                headers: Dict[str, str] = {
-                    'content-type': 'application/json',
-                    'accept': 'application/json'
-                }
-                json_request: str = json.dumps(assesment_data, ensure_ascii=False)
-                response: requests.Response = requests.post(
-                    url, 
-                    data=json_request.encode('utf-8'), 
-                    headers=headers, 
-                    verify=False
-                )
-                
-                if response.status_code == 200:
-                    log_key_milestone(f'Результат ff {f["code"]} отправлен: {response.status_code} {response.reason}')
-                else:
-                    log_key_milestone(f'Ошибка при отправке результата в URL: {url}')
-                    log_key_milestone(f'Ответ сервера: {response.status_code} {response.reason}')
-                    log_key_milestone(f'Текст ответа: {response.text}')
-                    log_key_milestone(f'Тело запроса: {json_request}')
-                    
-        except Exception as ex:
-            log_error_with_details(ex, "fitness_check_service_posting", {"cmdb": cmdb})
-
-        # Основной способ отправки через FitnessFunctionClient 
-        try:
-            ffclient = FitnessFunctionClient()
-            res = list()
-            log_key_milestone(f"Posting fitness check to new service {cmdb}")
-            for f in result:
-                new_assessment_objects = []               
-                for assessment_object in f["assessmentObjects"]:
-                    
-                    for detail in assessment_object["details"]:
-                        new_details = assessment_object.copy()
-                        new_details["details"] = []
-                        for key, value in detail.items():
-                            new_details["details"].append({
-                                "key": "name",
-                                "value": key
-                            })
-                            new_details["details"].append({
-                                "key": "value",
-                                "value": value
-                            })
-                        assessment_object = new_details.copy()
-                        new_assessment_objects.append(assessment_object)
-                
-                res.append({"code": f["code"],
-                            "isCheck": f["isCheck"],
-                            "assessmentDescription": f["assessmentDescription"],
-                            "assessmentObjects": new_assessment_objects,
-                            "resultDetails": f["resultDetails"]})
-
-            ffclient.post_fitness_functions(cmdb=cmdb,
-                                            source_type="script",
-                                            requests=res,
-                                            source_id=None)
-            log_key_milestone(f'Результаты отправлены в product backend для CMDB: {cmdb}')
-        except Exception as ex:
-            log_key_milestone(f'Body: {json.dumps(res, ensure_ascii=False)}')
-            log_error_with_details(ex, "fitness_check_service_posting", {"cmdb": cmdb})
-            
-    return JSONResponse(status_code=201, content={"details": "Ok"})
+        log_error_with_details(
+            e,
+            "workspace_publications",
+            {"cmdb": cmdb, "workspace_id": workspace_id},
+        )
+        raise ServiceError(503, INTERNAL_PUBLISH_ERROR)
     
 
 # Проверка fitness-функций для документа
@@ -513,44 +305,44 @@ def dsl2fdm(dsl_workspace : DSLWorkspace):
                 "application/json": {
                     "example": {
                         "details": "Ok",
-                        "dashboard": "https://dashboard-dev-eafdmmart.apps.yd-m6-kt22.vimpelcom.ru/systems/PRODUCT_CODE"
+                        "dashboard": "https://dashboard/systems/PRODUCT_CODE"
                     }
                 }
             }
         },
         400: {
             "description": "Ошибка валидации workspace",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Can't find CMDB code in workspace.json"}
+                    "example": {"details": "В workspace не найден код CMDB. Добавьте в model.properties свойство workspace_cmdb и повторите публикацию."}
                 }
             }
         },
         404: {
             "description": "Документ или продукт не найден",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Product with code PRODUCT_CODE not found in BeeAtlas"}
+                    "example": {"details": "Продукт с кодом PRODUCT_CODE не найден в BeeAtlas. Проверьте код CMDB."}
                 }
             }
         },
         500: {
             "description": "Ошибка сохранения результатов",
-            "model": ErrorDetail,
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Error saving fitness function information into Sparx"}
+                    "example": {"details": "Внутренняя ошибка выполнения проверок. Обратитесь в поддержку."}
                 }
             }
         },
         503: {
-            "description": "Ошибка сервиса документов",
-            "model": ErrorDetail,
+            "description": "Внутренняя ошибка публикации или недоступность внешнего сервиса",
+            "model": ErrorDetails,
             "content": {
                 "application/json": {
-                    "example": {"detail": "Error calling document service"}
+                    "example": {"details": "Сервис документов недоступен. Повторите попытку позже или обратитесь в поддержку."}
                 }
             }
         }
@@ -559,143 +351,31 @@ def dsl2fdm(dsl_workspace : DSLWorkspace):
 @log_endpoint_call
 def fitness_check(docId: int,pipelineId : int = 0):
 
-    # load document
     log_key_milestone(f"Loading document {docId} for process {pipelineId}")
-    try:
-        data = get_document(document_id=docId)
-    except HTTPException as e:
-        raise e
-    except JSONDecodeError as e:
-        raise HTTPException(status_code=400, detail=f"{e}")
-    except Exception as ex:
-        log_error_with_details(ex, "document_loading", {"docId": docId, "pipelineId": pipelineId})
-        raise HTTPException(status_code=503, detail=f"Error calling document service {ex}")
+    data = _load_document(docId)
 
-    # get cmdb_code from document
     log_key_milestone("Extracting CMDB code from document")
-    try:
-        cmdb = get_workspace_cmdb(data)
-        if cmdb is None or cmdb=="":
-            raise HTTPException(status_code=400, detail=f"Can't find CMDB code in workspace.json")
-    except Exception as ex:
-        raise HTTPException(status_code=400, detail=f"Wrong json structure {ex}")
+    cmdb = _extract_cmdb(data)
 
     log_key_milestone(f"Loading product {cmdb}")
-    product_beeatlas = get_product(cmdb)
-    if product_beeatlas is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not found in BeeAtlas")
-    
-    if product_beeatlas.structurizrApiUrl is None:
-        raise HTTPException(status_code=404, detail=f"Product with code {cmdb} not have structurizrApiUrl")
+    product_beeatlas = _load_product(cmdb)
 
     log_key_milestone(f"Starting fitness check for {cmdb}")
-    result = list()
-    url_sparx = os.getenv("URL_SPARX",None)
+    url_sparx = os.getenv("URL_SPARX", None)
     product_id = product_beeatlas.id
 
     if url_sparx:
         url_sparx = url_sparx.rstrip("/")
 
     try:
-        share_url = product_beeatlas.structurizrApiUrl
-
-        result.extend(safe_execution(check_ea_0001,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_context,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_capability,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_technology,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_sequences,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_deployment,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_container,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_adr,cmdb,data,url_sparx,share_url, False,product_id))
-        result.extend(safe_execution(check_api,cmdb,data,url_sparx,share_url, False,False,product_id))
-        result.extend(safe_execution(check_patterns, cmdb, data, url_sparx, share_url, False,product_id))
-
+        result = collect_fitness_statuses(
+            data=data, cmdb=cmdb, product_id=product_id, include_ea=True
+        )
     except Exception as e:
         log_error_with_details(e, "fitness_check_execution", {"cmdb": cmdb, "docId": docId, "pipelineId": pipelineId})
-        raise HTTPException(status_code=400, detail=f"Error validating workspace")
-    
+        raise ServiceError(503, INTERNAL_CHECKS_ERROR)
 
-    if result and url_sparx:
-        log_key_milestone(f'Dashboard::Отправляем {len(result)} результатов проверок в backend для CMDB: {cmdb}')
-        
-        try: 
-            for f in result:
-                gmt_plus_3 = timezone(timedelta(hours=3))
-                current_time = datetime.now(gmt_plus_3)
-                status = 0
-                if not f["isCheck"]:
-                    status = 404
+    post_assessments_to_sparx(cmdb=cmdb, result=result, url_sparx=url_sparx)
+    post_results_to_ff_manager(cmdb=cmdb, result=result, pipeline_id=pipelineId)
 
-                assesment_data = {
-                    "system_code": cmdb,
-                    "fitness_function_code": f["code"],
-                    "assessment_date": current_time.strftime("%Y-%m-%d %H:%M:%S %Z"),
-                    "assessment_description": f["assessmentDescription"],
-                    "status": status,
-                    "result_details": f["resultDetails"]
-                    }
-                # Формирование URL для отправки результатов
-                url: str = f"{url_sparx}/api/v4/systems/{cmdb}/assessments"
-                headers: Dict[str, str] = {
-                    'content-type': 'application/json',
-                    'accept': 'application/json'
-                }
-                json_request: str = json.dumps(assesment_data, ensure_ascii=False)
-                response: requests.Response = requests.post(
-                    url, 
-                    data=json_request.encode('utf-8'), 
-                    headers=headers, 
-                    verify=False
-                )
-                
-                if response.status_code == 200:
-                    log_key_milestone(f'Результат ff {f["code"]} отправлен: {response.status_code} {response.reason}')
-                else:
-                    log_key_milestone(f'Ошибка при отправке результата в URL: {url}')
-                    log_key_milestone(f'Ответ сервера: {response.status_code} {response.reason}')
-                    log_key_milestone(f'Текст ответа: {response.text}')
-                    log_key_milestone(f'Тело запроса: {json_request}')
-                    
-        except Exception as ex:
-            log_error_with_details(ex, "fitness_check_service_posting", {"cmdb": cmdb})
-
-    # Основной способ отправки через FitnessFunctionClient 
-    try:
-        ffclient = FitnessFunctionClient()
-        res = list()
-        log_key_milestone(f"Posting fitness check to new service {cmdb}")
-        for f in result:
-            new_assessment_objects = []               
-            for assessment_object in f["assessmentObjects"]:
-                
-                for detail in assessment_object["details"]:
-                    new_details = assessment_object.copy()
-                    new_details["details"] = []
-                    for key, value in detail.items():
-                        new_details["details"].append({
-                            "key": "name",
-                            "value": key
-                        })
-                        new_details["details"].append({
-                            "key": "value",
-                            "value": value
-                        })
-                    assessment_object = new_details.copy()
-                    new_assessment_objects.append(assessment_object)
-            
-            res.append({"code": f["code"],
-                        "isCheck": f["isCheck"],
-                        "assessmentDescription": f["assessmentDescription"],
-                        "assessmentObjects": new_assessment_objects,
-                        "resultDetails": f["resultDetails"]})
-
-        ffclient.post_fitness_functions(cmdb=cmdb,
-                                        source_type="pipeline",
-                                        requests=res,
-                                        source_id=pipelineId)
-        log_key_milestone(f'Результаты отправлены в product backend для CMDB: {cmdb}')
-    except Exception as ex:
-        log_key_milestone(f'Body: {json.dumps(res, ensure_ascii=False)}')
-        log_error_with_details(ex, "fitness_check_service_posting", {"cmdb": cmdb})
-        
-    return JSONResponse(status_code=201, content={"details": "Ok","dashboard":f"https://dashboard-dev-eafdmmart.apps.yd-m6-kt22.vimpelcom.ru/systems/{cmdb}"})
+    return JSONResponse(status_code=201, content={"details": "Ok","dashboard":f"https://dashboard/systems/{cmdb}"})

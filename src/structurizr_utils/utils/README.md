@@ -7,265 +7,175 @@
 ```
 utils/
 ├── README.md           # Данный файл
+├── __init__.py         # Маркер пакета
+├── api_loader.py       # Загрузка OpenAPI/proto/WSDL (эндпоинт /api/v1/integration/sla)
 ├── structurizr.py      # Утилиты для работы с Structurizr API
-└── utils.py           # Общие утилиты
+└── utils.py            # Общие утилиты
 ```
 
 ## 🎯 Обзор модулей
 
 ### 1. **structurizr.py** - Structurizr API утилиты
-**Назначение**: Содержит функции для аутентификации и работы с Structurizr API.
+**Назначение**: содержит функции аутентификации и работы с Structurizr On-Premises API.
 
-**Основные функции:**
-- `_number_once()` - генерация временной метки в миллисекундах
-- `_hmac_hex()` - создание HMAC-SHA256 хеша
-- `_md5()` - создание MD5 хеша
-- `_base64_str()` - кодирование в base64
-- `_message_digest()` - создание digest для аутентификации
+**Вспомогательные функции:**
+- `_number_once()` — nonce: миллисекунды с epoch;
+- `_hmac_hex(secret, digest)` — HMAC-SHA256 в hex;
+- `_md5(content)` — MD5-хеш содержимого;
+- `_base64_str(content)` — base64-кодирование;
+- `_message_digest(http_verb, uri_path, definition_md5, content_type, nonce)` —
+  сборка digest для заголовка `X-Authorization`.
 
-**Основные классы:**
-- `Workspace` - класс для представления workspace в Structurizr
+**Основной класс:**
+- `Workspace(id, name, description, apiKey, apiSecret, privateUrl, publicUrl)` —
+  представление workspace; метод `print()` пишет поля в лог.
 
-**Ключевые методы Workspace:**
-- `get_workspace()` - получение workspace по ID
-- `put_workspace()` - обновление workspace
-- `delete_workspace()` - удаление workspace
-- `get_workspace_share()` - получение ссылки на workspace
+**Функции модуля:**
+- `load_workspace(wrk, url_onpremises_base)` — GET workspace по `privateUrl`
+  (`dict` или `None`);
+- `post_workspace()` — создание workspace по `URL_ONPREMISES_WORKSPACE`;
+- `get_workspaces()` — список workspace (при ошибке — `StructurizrException`);
+- `get_workspace_cmdb(data)` — CMDB-код и ключи диаграмм из JSON workspace.
 
-**Особенности:**
-- HMAC-SHA256 аутентификация
-- Поддержка различных HTTP методов
-- Обработка ошибок API
+**Переменные окружения (читаются при импорте):** `URL_ONPREMISES_BASE`,
+`URL_ONPREMISES_WORKSPACE`, `ONPREMISES_PASSWORD`.
 
 ### 2. **utils.py** - Общие утилиты
-**Назначение**: Содержит общие функции для работы с данными и обработки ошибок.
+**Назначение**: функции для локальных JSON/DSL-файлов и обработки ошибок.
 
 **Основные функции:**
-- `get_workspace_cmdb()` - извлечение CMDB кода из данных workspace
-- `load_workspace()` - загрузка данных workspace из JSON файла
-- `run_structurizr_cli()` - запуск Structurizr CLI
+- `get_workspace_cmdb(data)` — извлечение `workspace_cmdb` из
+  `model.properties` (без учёта регистра ключа);
+- `load_workspace(json_file_path)` — загрузка JSON workspace из файла;
+- `convert_to_json(dsl_file_path, json_file_path)` — конвертация DSL → JSON
+  через Structurizr CLI (`/usr/local/structurizr-cli/structurizr.sh`), результат
+  в `/tmp/workspace.json`.
 
-**Основные классы:**
-- `StructurizrError` - исключение для ошибок Structurizr
+**Основной класс:**
+- `StructurizrError` — исключение для ошибок чтения/конвертации.
 
-**Особенности:**
-- Обработка JSON файлов
-- Запуск внешних команд
-- Извлечение метаданных из workspace
+### 3. **api_loader.py** - спецификации API
+`ApiLoader` скачивает и разбирает спецификации для эндпоинта
+`POST /api/v1/integration/sla`: `download_swagger`, `get_api_methods_rest`,
+`get_api_methods_wsdl`, `get_api_methods_proto`, `get_api_methods`.
 
 ## 🔧 Использование
 
 ### Пример работы с Structurizr API:
 
 ```python
-from structurizr_utils.utils.structurizr import Workspace
+from structurizr_utils.utils.structurizr import Workspace, load_workspace
 
-# Инициализация workspace
 workspace = Workspace(
-    api_url="https://structurizr.example.com",
-    api_key="your_api_key",
-    api_secret="your_api_secret"
+    id=12345,
+    name="My system",
+    description="Workspace продукта",
+    apiKey="your_api_key",
+    apiSecret="your_api_secret",
+    privateUrl="/workspace/12345",
+    publicUrl="https://structurizr.example.com/share/12345",
 )
 
-# Получение workspace
-data = workspace.get_workspace(workspace_id=12345)
-
-# Обновление workspace
-workspace.put_workspace(workspace_id=12345, content="workspace content")
-
-# Получение ссылки на workspace
-share_url = workspace.get_workspace_share(workspace_id=12345)
+data = load_workspace(workspace, "https://structurizr.example.com/api")
+if data is None:
+    print("Не удалось загрузить workspace")
 ```
 
 ### Пример работы с общими утилитами:
 
 ```python
 from structurizr_utils.utils.utils import (
-    load_workspace, 
+    load_workspace,
     get_workspace_cmdb,
-    StructurizrError
+    StructurizrError,
 )
 
 try:
-    # Загрузка workspace из файла
     data = load_workspace("workspace.json")
-    
-    # Извлечение CMDB кода
     cmdb = get_workspace_cmdb(data)
     print(f"CMDB код: {cmdb}")
-    
 except StructurizrError as e:
     print(f"Ошибка Structurizr: {e}")
 ```
 
-### Пример запуска Structurizr CLI:
+### Пример конвертации DSL → JSON:
 
 ```python
-from structurizr_utils.utils.utils import run_structurizr_cli
+from structurizr_utils.utils.utils import convert_to_json
 
-# Запуск CLI команды
-result = run_structurizr_cli(
-    command=["push", "-workspace", "12345", "-file", "workspace.dsl"]
-)
-
-if result.returncode == 0:
-    print("Команда выполнена успешно")
-else:
-    print(f"Ошибка: {result.stderr}")
+json_path = convert_to_json("workspace.dsl", "workspace.json")
+print(json_path)  # /tmp/workspace.json
 ```
 
 ## 🔐 Аутентификация
 
-### HMAC-SHA256 аутентификация
-
-Structurizr использует HMAC-SHA256 для аутентификации API запросов:
+Structurizr On-Premises использует HMAC-SHA256. Для запроса собирается digest:
 
 ```python
-# Создание digest для аутентификации
+from structurizr_utils.utils.structurizr import (
+    _message_digest, _md5, _hmac_hex, _base64_str, _number_once,
+)
+
+nonce = _number_once()
 digest = _message_digest(
     http_verb="GET",
     uri_path="/api/workspace/12345",
-    definition_md5="hash_of_workspace_content",
-    content_type="application/json",
-    nonce="timestamp"
+    definition_md5=_md5(""),
+    content_type="",
+    nonce=nonce,
 )
-
-# Создание HMAC подписи
-signature = _hmac_hex(secret="your_api_secret", digest=digest)
-```
-
-### Заголовки аутентификации
-
-```python
+signature = _base64_str(_hmac_hex("your_api_secret", digest))
 headers = {
-    "Authorization": f"HMAC-SHA256 Username={api_key}, DateTime={nonce}, Nonce={nonce}, Digest={signature}",
-    "Content-Type": "application/json"
+    "X-Authorization": f"your_api_key:{signature}",
+    "Nonce": nonce,
 }
 ```
 
+Для операций создания/списка workspace (`post_workspace`, `get_workspaces`)
+используется заголовок `X-Authorization: <ONPREMISES_PASSWORD>`.
+
 ## 📊 Статистика модулей
 
-| Модуль | Функций | Классов | Строк кода | Основное назначение |
-|--------|---------|---------|------------|-------------------|
-| **structurizr.py** | 8+ | 1 | 130+ | Structurizr API |
-| **utils.py** | 3+ | 1 | 70+ | Общие утилиты |
-| **Всего** | **11+** | **2** | **200+** | **Вспомогательные функции** |
+| Модуль | Строк | Назначение |
+|--------|-------|------------|
+| `structurizr.py` | 132 | HMAC-аутентификация, `Workspace`, загрузка/создание workspace |
+| `utils.py` | 109 | CMDB из JSON, чтение файлов, DSL → JSON |
+| `api_loader.py` | 176 | Разбор OpenAPI / WSDL / proto |
 
 ## 🌐 Интеграции
 
-### Structurizr API
-- **REST API** - основной интерфейс
-- **HMAC аутентификация** - безопасность
-- **JSON формат** - обмен данными
-- **CLI интеграция** - командная строка
-
-### Поддерживаемые операции
-- **GET** - получение данных
-- **PUT** - обновление данных
-- **DELETE** - удаление данных
-- **POST** - создание данных
+- **Structurizr On-Premises API** — workspace, share-ссылки, аутентификация.
+- **Structurizr CLI** — конвертация DSL → JSON (`convert_to_json`).
+- **FDM Gateway / BeeAtlas** — сами утилиты сюда не ходят; клиенты лежат в
+  [`models/`](../models/README.md), публикация — в [`publishing/`](../publishing/).
 
 ## 🚀 Особенности реализации
 
 ### Обработка ошибок
-- Специализированные исключения
-- Детальные сообщения об ошибках
-- Логгирование ошибок
-
-### Производительность
-- Кэширование результатов
-- Оптимизированные HTTP запросы
-- Асинхронная обработка где возможно
+- `load_workspace` при HTTP-ошибке/исключении возвращает `None` и пишет лог;
+- `get_workspaces` бросает `StructurizrException`;
+- ошибки чтения/конвертации файлов — `StructurizrError`.
 
 ### Безопасность
-- HMAC-SHA256 аутентификация
-- Валидация входных данных
-- Защита от инъекций
-
-## 📝 Конфигурация
-
-### Переменные окружения
-
-```bash
-# Structurizr API
-STRUCTURIZR_API_URL=https://structurizr.example.com
-STRUCTURIZR_API_KEY=your_api_key
-STRUCTURIZR_API_SECRET=your_api_secret
-
-# CLI настройки
-STRUCTURIZR_CLI_PATH=/usr/local/bin/structurizr
-```
-
-### Настройка аутентификации
-
-```python
-import os
-
-# Получение настроек из переменных окружения
-api_url = os.getenv("STRUCTURIZR_API_URL")
-api_key = os.getenv("STRUCTURIZR_API_KEY")
-api_secret = os.getenv("STRUCTURIZR_API_SECRET")
-
-# Инициализация workspace
-workspace = Workspace(
-    api_url=api_url,
-    api_key=api_key,
-    api_secret=api_secret
-)
-```
-
-## 🧪 Тестирование
-
-### Примеры тестов
-
-```python
-import unittest
-from structurizr_utils.utils.structurizr import Workspace
-from structurizr_utils.utils.utils import get_workspace_cmdb
-
-class TestStructurizrUtils(unittest.TestCase):
-    
-    def test_workspace_initialization(self):
-        workspace = Workspace(
-            api_url="https://test.example.com",
-            api_key="test_key",
-            api_secret="test_secret"
-        )
-        self.assertEqual(workspace.api_url, "https://test.example.com")
-    
-    def test_cmdb_extraction(self):
-        data = {
-            "model": {
-                "properties": {
-                    "workspace_cmdb": "TEST_SYSTEM"
-                }
-            }
-        }
-        cmdb = get_workspace_cmdb(data)
-        self.assertEqual(cmdb, "TEST_SYSTEM")
-```
+- `requests` вызывается с `verify=False` (корпоративные self-signed сертификаты);
+  для продакшена включайте проверку TLS или задавайте `REQUESTS_CA_BUNDLE`.
+- HMAC-подпись считается по `apiSecret`; секреты не логируются.
 
 ## 📚 Дополнительные ресурсы
 
-### Документация
-- [Structurizr API Documentation](https://structurizr.com/help/api)
-- [Structurizr CLI Documentation](https://structurizr.com/help/cli)
-- [HMAC Authentication](https://en.wikipedia.org/wiki/HMAC)
+- [Structurizr DSL Documentation](https://structurizr.com/dsl)
+- [Structurizr On-Premises API](https://structurizr.com/help/api)
+- [C4 Model](https://c4model.com/)
 
 ### Связанные модули
-- **[functions/](../functions/README.md)** - использует утилиты для проверок
-- **[models/](../models/README.md)** - использует утилиты для API клиентов
 
-
+- [`models/`](../models/README.md) — DTO и клиенты внешних API;
+- [`publishing/`](../publishing/) — публикация в BeeAtlas, Sparx, Structurizr.
 
 ## 📞 Поддержка
 
 ### Известные ограничения
-- Требуется настройка SSL сертификатов для HTTPS
-- CLI команды зависят от установленного Structurizr CLI
-- Производительность зависит от размера workspace
-
-### Рекомендации
-- Используйте кэширование для часто запрашиваемых данных
-- Обрабатывайте ошибки сети и таймауты
-- Логируйте все операции для отладки
+- `convert_to_json` требует установленный Structurizr CLI по фиксированному пути
+  `/usr/local/structurizr-cli/structurizr.sh`;
+- `Workspace` — простой dataclass-подобный контейнер без сетевых методов:
+  запросы выполняют модульные функции.

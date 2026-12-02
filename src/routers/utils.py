@@ -49,6 +49,12 @@ class ConvertResult(TypedDict):
     errors : Optional[str]
     json : Optional[Dict]
 
+
+class SuccessResponse(BaseModel):
+    details: str
+    workspace_id: str = None
+    dashboard: str = None
+
 def convert_dsl2json(dsl : str) -> ConvertResult:
 
     log_function_entry("convert_dsl2json", dsl_length=len(dsl) if dsl else 0)

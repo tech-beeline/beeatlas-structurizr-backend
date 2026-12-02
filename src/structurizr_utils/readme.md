@@ -6,64 +6,61 @@
 
 ```
 structurizr_utils/
-├── README.md                    # Данный файл
-├── readme.md                    # Краткое описание (legacy)
-├── .gitignore                   # Git ignore правила
-├── functions/                   # Функции проверки архитектуры
-│   ├── README.md               # 📖 [Документация функций проверки](./functions/README.md)
-│   ├── capability.py           # Проверка технических возможностей
-│   ├── context.py              # Проверка контекстных диаграмм
-│   ├── deployment.py           # Проверка диаграмм размещения
-│   ├── api.py                  # Проверка API и SLA
-│   ├── adr.py                  # Проверка архитектурных решений
-│   ├── technology.py           # Проверка технологий из TechRadar
-│   ├── sequences.py            # Проверка динамических диаграмм
-│   └── objects.py              # Базовые объекты для проверок
+├── __init__.py                 # Маркер пакета
+├── readme.md                   # Данный файл
+├── publishing/                 # Записи во внешние системы (BeeAtlas, Sparx, Structurizr, FF Manager)
+│   ├── __init__.py
+│   ├── api.py                  # Публикация API-системы
+│   ├── assessments.py          # Оценки в Sparx и FF Manager
+│   ├── capability.py           # Публикация TC и связей
+│   ├── legacy.py               # Compat-агрегатор старых fitness-функций
+│   ├── technology.py           # Связи продукта с TechRadar
+│   └── workspace.py            # CLI push workspace в Structurizr
 ├── models/                     # Модели данных и клиенты API
-│   ├── README.md              # 📖 [Документация моделей данных](./models/README.md)
-│   ├── models_product.py      # Модели продуктов и API
-│   ├── model_techradar.py     # Клиент TechRadar
-│   ├── model_terraform.py     # Модели Terraform ресурсов
-│   ├── model_graph.py         # Клиент Architect Graph Service
-│   ├── model_documents.py     # Клиент системы документов
-│   ├── model_camunda.py       # Клиент Camunda BPM
-│   ├── model_arch_patterns.py # Модели архитектурных паттернов
-│   ├── model_observability.py # Клиент Observability сервиса
-│   ├── model_rule_compiler.py # Клиент Rule Compiler сервиса
-│   ├── model_vega_vps.py     # Модели Vega VPS API
-│   └── models_workspace.py   # Модели workspace данных
+│   ├── README.md               # 📖 [Документация моделей данных](./models/README.md)
+│   ├── __init__.py             # Реэкспорт моделей system-service
+│   ├── model_beeatlas.py       # Модели System/Container/Interface/Method для публикации
+│   ├── model_capability.py     # Клиент Capability API BeeAtlas
+│   ├── model_documents.py      # Клиент системы документов
+│   ├── model_system_service.py # Клиент system-service
+│   ├── model_terraform.py      # Модели Terraform ресурсов
+│   ├── model_vega_vps.py       # Модели Vega VPS API
+│   ├── models_product.py       # Модели продуктов и API
+│   └── models_workspace.py     # Модели workspace данных
 └── utils/                      # Вспомогательные утилиты
-    ├── README.md             # 📖 [Документация утилит](./utils/README.md)
-    ├── structurizr.py       # Утилиты для работы с Structurizr API
-    └── utils.py             # Общие утилиты
+    ├── README.md               # 📖 [Документация утилит](./utils/README.md)
+    ├── __init__.py
+    ├── api_loader.py           # Загрузка OpenAPI/proto/WSDL для /api/v1/integration/sla
+    ├── structurizr.py          # Утилиты для работы с Structurizr API
+    └── utils.py                # Общие утилиты
 ```
 
 ## 🎯 Основные возможности
 
-### 🔍 **Функции проверки архитектуры** ([functions/](./functions/README.md))
-Автоматизированные проверки качества архитектурных моделей:
+### 🔍 **Проверки архитектуры** ([src_fitness_functions/sdk](../src_fitness_functions/sdk))
+Единый движок вычислений; legacy-пакет `functions/` удалён:
 
-- **CPB.01-05** - Проверка технических возможностей (capability.py)
-- **CTX.01-03** - Проверка контекстных диаграмм (context.py)
-- **DEP.01-02** - Проверка диаграмм размещения (deployment.py)
-- **API.01-03** - Проверка API и SLA (api.py)
-- **ADR.01** - Проверка архитектурных решений (adr.py)
-- **TECH.01-06** - Проверка технологий из TechRadar (technology.py)
-- **SQ.01-02** - Проверка динамических диаграмм (sequences.py)
+- **CPB.01-05** — технические возможности (`sdk/capability_utils.py`)
+- **CTX.01-03** — контекстные диаграммы (`sdk/context_utils.py`)
+- **CX.01-03** — взаимодействие пользователя, UI-технологии и CJ (`sdk/cx_utils.py`; CX.03 — по внешним API)
+- **DEP.01-03** — диаграммы размещения (`sdk/deployment_utils.py`); **DEP.04** — заглушка
+- **EA.0001** — выход в интернет по deployment-узлам (`sdk/ea_utils.py`)
+- **API.01-03** — API и SLA (`sdk/api_utils.py`)
+- **ADR.01** — архитектурные решения (`sdk/adr_utils.py`); **ADR.02** — LLM-проверка реализации НФТ (`sdk/adr_nfr_utils.py`, `sdk/llm_client.py`)
+- **TECH.01-06** — технологии TechRadar (`sdk/technology_utils.py`)
+- **SQ.01-02** — динамические диаграммы (`sdk/sequence_utils.py`)
+- **CNT.01-03 / GIT.01** — контейнеры и git (`sdk/container_utils.py`, `sdk/git_utils.py`)
+- **PG.01** — PostgreSQL у критичных приложений (`sdk/pg_utils.py`, синхронная, без workspace)
 
 ### 🏗️ **Модели данных** ([models/](./models/README.md))
 Интеграция с внешними системами:
 
-- **BeeAtlas Products** - управление продуктами и API
-- **BeeAtlas DB** - источник оценок описания TC (временно, до появления соответствующего API BeeAtlas) 
-- **TechRadar** - управление технологиями
-- **Terraform** - управление инфраструктурой
-- **Camunda BPM** - управление бизнес-процессами
-- **Documents Service** - управление документами
-- **Graph Service** - работа с архитектурными графами
-- **Observability** - мониторинг и наблюдаемость
-- **Rule Compiler** - компиляция правил
-- **Vega VPS** - управление виртуальными серверами
+- **BeeAtlas Products** — продукты, API и публикация
+- **Capability API** — технические возможности
+- **Documents Service** — документы
+- **system-service** — интеграция с system-service
+- **Terraform** — инфраструктура
+- **Vega VPS** — виртуальные серверы
 
 ### 🛠️ **Вспомогательные утилиты** ([utils/](./utils/README.md))
 Базовые функции для работы с Structurizr:
@@ -76,54 +73,58 @@ structurizr_utils/
 ### Установка зависимостей
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements/base.txt
 ```
 
 ### Базовое использование
 
 ```python
-from structurizr_utils.functions.capability import check_capability
-from structurizr_utils.models.model_techradar import TechradarClient
+from src_fitness_functions.sdk.capability_utils import analyze_cpb03_workspace
+from structurizr_utils.publishing.legacy import publish_architecture_data
 from structurizr_utils.utils.utils import load_workspace
 
 # Загрузка workspace
 data = load_workspace("workspace.json")
 
-# Проверка технических возможностей
-results = check_capability(
-    cmdb="MY_SYSTEM",
-    data=data,
-    backend_url="https://backend.example.com",
-    share_url="https://structurizr.example.com",
-    publish=True
-)
+# Проверка технических возможностей (новый движок)
+is_check, rows = analyze_cpb03_workspace(data, "MY_SYSTEM")
 
-# Работа с TechRadar
-client = TechradarClient(
-    base_url="https://techradar.example.com",
-    auth_token="your_token"
+# Публикация capabilities / технологий / API в BeeAtlas и Sparx
+publish_architecture_data(
+    data=data,
+    cmdb="MY_SYSTEM",
+    product_id=123,
+    url_sparx="https://backend.example.com",
 )
-technologies = client.get_all_tech()
 ```
 
 ## 📊 Статистика проекта
 
 | Директория | Файлов | Строк кода | Основное назначение |
 |------------|--------|------------|-------------------|
-| **functions/** | 8 | 2,000+ | Проверки архитектуры |
-| **models/** | 12 | 3,000+ | Модели данных и API |
-| **utils/** | 2 | 200+ | Вспомогательные утилиты |
-| **Всего** | **22** | **5,200+** | **Архитектурная платформа** |
+| **publishing/** | 7 | 1,089 | Записи во внешние системы |
+| **models/** | 9 | 3,756 | Модели данных и API |
+| **utils/** | 4 | 417 | Вспомогательные утилиты |
+| **Всего** | **20** | **5,262** | **Архитектурная платформа** |
 
 ## 🔧 Архитектурные проверки
 
 ### Система оценок (Fitness Functions)
 
-Все проверки возвращают объекты `FitnessStatus` с оценками:
-- ✅ **PASS** - проверка пройдена
-- ❌ **FAIL** - проверка не пройдена
-- ⚠️ **WARN** - предупреждение
-- ℹ️ **INFO** - информационное сообщение
+Каждая проверка возвращает `(is_check, rows)`, где `rows` — список словарей
+для поля `details` ответа API:
+
+| Поле | Смысл |
+|------|-------|
+| `code` | Код проверки или объекта (например, `CTX.01`, id контейнера/environment) |
+| `name` | Наименование / пояснение |
+| `status` | `OK`, `FAIL`, `SKIP` или `stub` |
+| `check` | `true` — элемент прошёл проверку, `false` — нарушение |
+
+Агрегированный результат (`FitnessStatus` в `publishing/legacy.py`) дополнительно
+содержит `assessmentDescription`, `resultDetails` (HTML) и `assessmentObjects` —
+это контракт публикации в Sparx/FF Manager. Отдельных статусов `WARN`/`INFO` в
+коде нет.
 
 ## 📋 Детальное описание Fitness Functions
 
@@ -132,14 +133,13 @@ technologies = client.get_all_tech()
 ### 🎯 **Технические возможности (Capability Functions)**
 
 #### **CPB.01** - Определены технические возможности продукта
-**Логика проверки**: Система анализирует компоненты контейнеров с типом `capability` в properties. Проверяет наличие компонентов с:
-- `properties.type = "capability"`
-- `properties.code` - код технической возможности
-- `properties.parents` - родительские возможности
-- `properties.version` - версия возможности
-- `properties.goal_from` и `properties.goal_to` - цели от и до
-
-Также проверяет наличие опубликованных capabilities в landscape через API `/api/v4/systems/{cmdb}/purpose`.
+**Логика проверки**: перечень TC берётся из landscape по Capability API
+(`BeeAtlasAPI.fetch_capability_responsibility`). Числовой `id` продукта
+определяется по alias через Products API; отдельная переменная окружения не
+нужна. В деталях `code` — ровно код из API. Capability-компоненты Structurizr
+не добавляются в успешный перечень: для них есть CPB.02–CPB.04. Дополнительно
+проверяются `parents` полных capability-компонентов workspace: technical
+capability или отсутствующий parent даёт FAIL-строку и `isCheck=false`.
 
 #### **CPB.02** - Для всех внешних интеграций определены TC
 **Логика проверки**: 
@@ -149,7 +149,7 @@ technologies = client.get_all_tech()
 4. Проверяет контейнеры с входящими связями от внешних систем
 
 #### **CPB.03** - Есть capability в Structurizr
-**Логика проверки**: Проверяет наличие хотя бы одного компонента с типом `capability` в модели Structurizr. При публикации добавляет префикс `{cmdb}.` к кодам capabilities.
+**Логика проверки**: Проверяет наличие хотя бы одного компонента с типом `capability` в модели Structurizr и валидность его `parents`: каждый parent должен присутствовать в каталоге business capability BeeAtlas и не быть technical capability. При публикации добавляет префикс `{cmdb}.` к кодам capabilities.
 
 #### **CPB.04** - Опубликованные TC правильно спозиционированы в ФДМ
 **Логика проверки**: Проверяет установленных для TC родителей. Если родителем является группировка или домен - фиксирует ошибку.
@@ -182,10 +182,10 @@ technologies = client.get_all_tech()
 - `key` - уникальный ключ диаграммы
 
 #### **DEP.03** - DeploymentEnvironment ссылается на мнемонику экземпляра в CMDB
-**Логика проверки**: *В разработке* - планируется проверка соответствия environment именования с CMDB.
+**Логика проверки**: листовые VM-узлы (с `properties.host` или `name`) сверяются с CMDB через Products API (`BeeAtlasAPI.fetch_product_infra_parents`, FDM Gateway); потомки узлов с `properties.type`, содержащим `k8s`/`vm`, не проверяются. Если узлов для сверки нет — одна строка `DEP.03` FAIL.
 
 #### **DEP.04** - Правильно задана макросегментация Protected/DMZ STD/NST Operations/RND
-**Логика проверки**: *В разработке* - планируется проверка правильности сегментации окружений.
+**Логика проверки**: *Заглушка* — возвращает одну строку `status: "stub"`, `check: true`; в агрегат не входит.
 
 ### 🔌 **API и SLA (API Functions)**
 
@@ -199,6 +199,11 @@ technologies = client.get_all_tech()
 **Логика проверки**: Анализирует properties компонентов API на наличие SLA метрик:
 - Старый формат: `metadata` в `customElements` с ключами RPS, LATENCY, ERROR_RATE
 - Новый формат: properties вида `METHOD PATH=RPS=100;LATENCY=50;ERROR_RATE=0.01;TC=capability_code`
+
+#### **API.03** - У каждого TC есть спецификация
+**Логика проверки**: Для интерфейсов с `properties.implements` (код TC)
+проверяется непустое `properties.specification` (URL спецификации); нарушение —
+TC без `api_url`.
 
 
 
@@ -233,7 +238,7 @@ technologies = client.get_all_tech()
 
 #### **TECH.06** - Технологии найденные по мониторингу продуктивной среды и Git описаны в архитектуре
 **Логика проверки**: 
-1. Загружает технологии из мониторинга через `/api/v4/products/{cmdb}/tech`
+1. Загружает технологии продукта из TechRadar (`/api/v1/tech/product-tech`, кеш `techradar_cache`)
 2. Сравнивает с технологиями, найденными в архитектурной модели
 3. Проверяет соответствие технологий из мониторинга с описанными в архитектуре
 
@@ -241,15 +246,16 @@ technologies = client.get_all_tech()
 
 #### **SQ.01** - Для всех technical capability указаны sequence
 **Логика проверки**: 
-1. Загружает technical capabilities из `/api/v4/systems/{cmdb}/purpose`
+1. Загружает technical capabilities продукта из Capability API (`responsibility`; карточка продукта по alias → числовой `id` → `/tech-capabilities/product/{id}`)
 2. Ищет соответствующие `dynamicViews` в `views.dynamicViews`
-3. Проверяет соответствие ключей диаграмм с кодами capabilities
+3. Проверяет соответствие ключей диаграмм с кодами capabilities: точный код API или без префикса продукта (`MOBILEAPP.0013` ↔ `0013`)
 
 #### **SQ.02** - Все вызовы содержат HTTP запросы
-**Логика проверки**: 
-1. Анализирует `dynamicViews.relationships` для REST технологий
-2. Проверяет формат описания через регулярное выражение `(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) .*`
-3. Валидирует корректность HTTP endpoint описаний
+**Логика проверки**:
+1. Сопоставляет `dynamicViews` с TC каталога по `key`: точный код API или без префикса продукта (`MOBILEAPP.0013` ↔ `0013`)
+2. Анализирует `dynamicViews.relationships` (без фильтра по технологии — SOAP/Tuxedo тоже проверяются)
+3. Проверяет формат описания через регулярное выражение `(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) .*`
+4. Для dynamicView без TC в каталоге добавляет успешную строку с пустым `code`, `step: 0` и пояснением в `name`
 
 ### 📦 **Контейнерная модель (Container Functions)**
 
@@ -262,17 +268,42 @@ technologies = client.get_all_tech()
 #### **CNT.03** - Все вызовы между контейнерами имеют технологию
 **Логика проверки**: Анализирует все `relationships` контейнеров и системы, проверяя наличие непустого поля `technology`.
 
-#### **SEC.01** - Интеграция frontend/api gateway с IDM системой
-**Логика проверки**: 
-1. Определяет список IDM систем по CMDB кодам
-2. Анализирует связи контейнеров с IDM системами
-3. Проверяет наличие интеграции с системами аутентификации
-
 #### **GIT.01** - Наличие в модели git репозитория
 **Логика проверки**: 
 1. Исключает контейнеры с инфраструктурными технологиями
 2. Проверяет наличие `url` поля с git репозиторием
 3. Анализирует `properties.structurizr.dsl.identifier` для генерации кодов
+
+`SEC.01` и `PAT.01` удалены без замены.
+
+### 👤 **Пользовательские сценарии (CX Functions)**
+
+#### **CX.01** - Взаимодействие пользователя с системой
+**Логика проверки**: ищет Person со связью в любом направлении к целевой
+`softwareSystem` или её контейнерам (по модели, без views).
+
+#### **CX.02** - Технологии UI
+**Логика проверки**: у person-related контейнеров поле `technology` должно
+содержать label из списка UI-технологий (`_FRONTEND_LABELS`: React, Angular,
+Vue, Next.js, HTML, CSS, JavaScript, TypeScript и др.). Если person-related
+контейнеров нет — проверка не требуется (`check: true`).
+
+#### **CX.03** - Customer Journey на BPMN, не черновики
+**Логика проверки**: по внешним API (Products + CX) запрашиваются CJ продукта;
+успех — есть хотя бы один CJ с `bpmn = true` и `draft = false`. Модель
+workspace не используется, `docId` игнорируется.
+
+### 🌐 **Выход в интернет и PostgreSQL**
+
+#### **EA.0001** - Приложение имеет выход в интернет
+**Логика проверки**: по каждому `deploymentEnvironment` ищутся внешние IP
+(`properties.ip`, `properties.external_ip`) или host `*.beeline.ru`; успех —
+хотя бы на одном стенде. Входит только в агрегат `/local`.
+
+#### **PG.01** - PostgreSQL у критичных приложений
+**Логика проверки**: критичность продукта 0–3 и наличие технологии PostgreSQL
+в карточке продукта (`/product/api/v2/product/{code}/info`). Синхронная, без
+workspace и `docId`.
 
 ### 🔍 **Расширения C4 Structurizr DSL**
 
@@ -292,40 +323,27 @@ technologies = client.get_all_tech()
 ### Примеры проверок
 
 ```python
+from src_fitness_functions.sdk.capability_utils import analyze_cpb03_workspace
+from src_fitness_functions.sdk.technology_utils import analyze_tech01_workspace
+
 # Проверка технических возможностей
-capability_results = check_capability(
-    cmdb="MY_SYSTEM",
-    data=workspace_data,
-    backend_url="https://backend.example.com",
-    share_url="https://structurizr.example.com",
-    publish=True
-)
+is_check, rows = analyze_cpb03_workspace(workspace_data, "MY_SYSTEM")
 
 # Проверка технологий
-tech_results = check_technology(
-    cmdb="MY_SYSTEM",
-    data=workspace_data,
-    backend_url="https://backend.example.com",
-    share_url="https://structurizr.example.com",
-    publish=False
-)
+tech_ok, tech_rows = analyze_tech01_workspace(workspace_data, "MY_SYSTEM")
 
-# Анализ результатов
-for result in capability_results:
-    print(f"{result.status}: {result.message}")
-    if result.url:
-        print(f"Ссылка: {result.url}")
+for row in rows:
+    print(row["code"], row.get("name"), row["check"])
 ```
 
 ## 🌐 Интеграции
 
 ### Внешние системы
-- **Structurizr** - основная платформа архитектурного моделирования
-- **BeeAtlas** - система управления продуктами
-- **TechRadar** - управление технологиями
-- **Terraform** - управление инфраструктурой
-- **Camunda** - бизнес-процессы
-- **Vega VPS** - виртуальные серверы
+- **Structurizr** — основная платформа архитектурного моделирования
+- **BeeAtlas** — продукты, Capability API и TechRadar
+- **Terraform** — управление инфраструктурой
+- **Vega VPS** — виртуальные серверы
+- **Sparx / FF Manager** — публикация архитектуры и результатов проверок
 
 ### Поддерживаемые форматы
 - **Structurizr DSL** - основной формат моделей
@@ -340,34 +358,25 @@ for result in capability_results:
 ### Переменные окружения
 
 ```bash
-# Structurizr
-STRUCTURIZR_API_URL=https://structurizr.example.com
-STRUCTURIZR_API_KEY=your_api_key
-STRUCTURIZR_API_SECRET=your_api_secret
+# Structurizr On-Premises (читаются при импорте src/structurizr.py)
+ONPREMISES_PASSWORD=your_password
+URL_ONPREMISES_BASE=https://structurizr.example.com/api
+URL_ONPREMISES_WORKSPACE=https://structurizr.example.com/api/workspace
 
 # Backend сервисы
+GATEWAY_URL=https://gateway.example.com
+API_KEY=your_api_key
+API_SECRET=your_api_secret
 URL_PRODUCTS=https://products.example.com
 URL_DOCUMENTS=https://documents.example.com
-GRAPH_BASE_URL=https://graph.example.com
-RULE_COMPILER_URL=https://compiler.example.com
+URL_SPARX=https://sparx.example.com
+CAPABILITY_API_URL=https://capability.example.com
 
-# TechRadar
-TECHRADAR_URL=https://techradar.example.com
-TECHRADAR_TOKEN=your_token
-
-# Camunda
-CAMUNDA_URL=https://camunda.example.com
-CAMUNDA_USER=username
-CAMUNDA_PASSWORD=password
-
-
-# DB BeeAtlas
+# DB BeeAtlas (CPB.05)
 FDMDB_SERVER=host
 FDMDB_DB=db_name
 FDMDB_USERNAME=username
 FDMDB_PASS=password
-
-
 ```
 
 ## 🧪 Тестирование
@@ -375,18 +384,16 @@ FDMDB_PASS=password
 ### Запуск проверок
 
 ```bash
-# Проверка всех аспектов архитектуры
-python fitness_check.py
+pytest -q
 
-# Проверка конкретного аспекта
 python -c "
-from structurizr_utils.functions.capability import check_capability
+from src_fitness_functions.sdk.capability_utils import analyze_cpb03_workspace
 from structurizr_utils.utils.utils import load_workspace
 
 data = load_workspace('workspace.json')
-results = check_capability('MY_SYSTEM', data, 'https://backend.example.com', 'https://structurizr.example.com', True)
-for r in results:
-    print(f'{r.status}: {r.message}')
+is_check, rows = analyze_cpb03_workspace(data, 'MY_SYSTEM')
+for row in rows:
+    print(row['code'], row['check'])
 "
 ```
 
@@ -394,9 +401,9 @@ for r in results:
 
 ### Подробная документация по модулям:
 
-- 📖 **[Functions](./functions/README.md)** - Функции проверки архитектуры
-- 📖 **[Models](./models/README.md)** - Модели данных и API клиенты
-- 📖 **[Utils](./utils/README.md)** - Вспомогательные утилиты
+- 📖 **[Models](./models/README.md)** — модели данных и API-клиенты
+- 📖 **[Utils](./utils/README.md)** — вспомогательные утилиты
+- 📖 **[Fitness functions](../src_fitness_functions/sdk/)** — единый движок проверок
 
 ### Дополнительные ресурсы:
 
@@ -407,26 +414,25 @@ for r in results:
 ## 🔒 Безопасность
 
 ### Аутентификация
-- HMAC-SHA256 для Structurizr API
-- Bearer токены для внешних сервисов
-- Поддержка различных методов аутентификации
+- HMAC-SHA256 для Structurizr On-Premises и FDM Gateway;
+- JWT для Vega VPS;
+- пароль (`ONPREMISES_PASSWORD`) для создания/списка workspace.
 
 ### SSL/TLS
-- Используется `verify=False` для HTTPS (требует настройки)
-- Рекомендуется настроить SSL сертификаты
+- В ряде клиентов используется `verify=False` (корпоративные self-signed
+  сертификаты); для production задавайте `REQUESTS_CA_BUNDLE` или включайте
+  проверку TLS.
 
 ## 🚀 Производительность
 
 ### Оптимизации
-- Кэширование результатов запросов
-- Параллельная обработка проверок
-- Ленивая загрузка данных
-- Оптимизированные HTTP клиенты
+- кэш каталога TechRadar (`src_fitness_functions/api/techradar_cache.py`);
+- разобранная модель workspace переиспользуется между проверками в агрегаторе;
+- HTTP-клиенты с таймаутами и повторным использованием соединений.
 
 ### Мониторинг
-- Структурированное логгирование
-- Метрики производительности
-- Обработка ошибок
+- структурированное логирование;
+- метрики Prometheus в backend (`/actuator/prometheus`).
 
 
 ### Известные проблемы

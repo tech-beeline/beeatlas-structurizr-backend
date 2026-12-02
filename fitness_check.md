@@ -1,24 +1,26 @@
 # Описание проверок архитектуры (Fitness Functions)
 
-Документ описывает все проверки архитектуры, выполняемые модулями в `src/structurizr_utils/functions/`. Проверки запускаются при вызове API `POST /api/v1/fitness-function/local/{docId}` и `POST /api/v1/workspace/{docId}/fdm`.
+Документ описывает проверки архитектуры, выполняемые анализаторами `src/src_fitness_functions/sdk/`. Агрегированный прогон запускается через `POST /api/v1/fitness-function/local/{docId}` (агрегатор `structurizr_utils.publishing.legacy.collect_fitness_statuses`), публикация архитектуры — через `POST /api/v1/workspace/{docId}/fdm` и `POST /api/v1/dsl2fdm` (`publish_architecture_data`).
 
 ---
 
 ## Порядок выполнения проверок
 
-1. `check_context` — контекстные диаграммы
-2. `check_capability` — технические возможности
-3. `check_technology` — технологии
-4. `check_sequences` — динамические диаграммы
-5. `check_deployment` — диаграммы развёртывания
-6. `check_container` — контейнерная модель
-7. `check_adr` — архитектурные решения
-8. `check_api` — API и SLA
-9. `check_patterns` — архитектурные паттерны
+1. `analyze_ea_workspace` — EA.0001 (только `/local`)
+2. `analyze_ctx_workspace` — контекстные диаграммы
+3. `analyze_cpb01–04_workspace` + `cpb05_quality_from_db` — технические возможности
+4. `analyze_tech01–06_workspace` — технологии
+5. `analyze_sq01–02_workspace` — динамические диаграммы
+6. `analyze_dep_workspace` — диаграммы развёртывания
+7. `analyze_cnt_workspace` + `analyze_git_workspace` — контейнерная модель
+8. `analyze_adr_workspace` — архитектурные решения
+9. `analyze_api_workspace` — API и SLA
+
+`SEC.01` и `PAT.01` удалены без замены. `CX.01–CX.03` и `DEP.04` доступны только вне агрегата.
 
 ---
 
-## 1. Контекстные диаграммы (`context.py`)
+## 1. Контекстные диаграммы (`sdk/context_utils.py`)
 
 ### CTX.01 — Создана диаграмма контекста
 - **Описание:** В модели должна быть хотя бы одна контекстная диаграмма (System Context View).
@@ -37,12 +39,12 @@
 
 ---
 
-## 2. Технические возможности (`capability.py`)
+## 2. Технические возможности (`sdk/capability_utils.py`)
 
 ### CPB.01 — Определены технические возможности продукта
-- **Описание:** У продукта должны быть определены технические возможности (TC) — в Structurizr или в landscape (BeeAtlas).
-- **Успех:** Найдены capability-компоненты в модели или опубликованные TC в landscape.
-- **Неуспех:** Нет ни capability в Structurizr, ни в landscape.
+- **Описание:** У продукта должны быть определены технические возможности (TC) в landscape (BeeAtlas). Перечень и коды берутся из `responsibility` Capability API по числовому `id`, который определяется по alias продукта; capability-компоненты Structurizr не добавляются в успешный перечень. Если в workspace описаны полные capability-компоненты (`type=capability` с `code` и `parents`), их `parents` проверяются по каталогу business capability BeeAtlas.
+- **Успех:** В `responsibility` есть хотя бы одна TC, а все parents описанных в workspace полных TC являются business capability (или полных TC в workspace нет).
+- **Неуспех:** `responsibility` пуст, продукт не найден, Capability API недоступен, parent является technical capability или отсутствует в каталоге business capability.
 
 ### CPB.02 — Для всех внешних интеграций определены TC
 - **Описание:** Контейнеры, участвующие во внешних интеграциях (входящие/исходящие связи с внешними системами), должны иметь TC.
@@ -50,9 +52,9 @@
 - **Неуспех:** Есть контейнеры с внешними связями без TC.
 
 ### CPB.03 — Есть capability в Structurizr
-- **Описание:** В модели Structurizr должны быть описаны technical capability с полями `code` и `parents`.
-- **Успех:** Найдены capability-компоненты с полным описанием.
-- **Неуспех:** Нет описанных TC в Structurizr.
+- **Описание:** В модели Structurizr должны быть описаны technical capability с полями `code` и `parents`. Каждый parent должен существовать в каталоге business capability BeeAtlas и быть именно бизнес-возможностью, а не technical capability.
+- **Успех:** Найдены capability-компоненты с полным описанием, и все их parents являются business capability BeeAtlas.
+- **Неуспех:** Нет описанных TC; хотя бы один parent отсутствует в BeeAtlas или является technical capability; каталог business capability недоступен.
 
 ### CPB.04 — Позиционирование в ФДМ выполнено корректно
 - **Описание:** TC не должны быть спозиционированы в группах `dmn.*` или `grp.*` (неверное позиционирование в ФДМ).
@@ -67,7 +69,7 @@
 
 ---
 
-## 3. Технологии (`technology.py`)
+## 3. Технологии (`sdk/technology_utils.py`)
 
 ### TECH.01 — Все технологии продукта есть в техрадаре
 - **Описание:** Все технологии контейнеров и связей должны присутствовать в техрадаре.
@@ -102,21 +104,22 @@
 
 ---
 
-## 4. Динамические диаграммы (`sequences.py`)
+## 4. Динамические диаграммы (`sdk/sequence_utils.py`)
 
 ### SQ.01 — Для всех technical capability указаны sequence
-- **Описание:** Для каждой технической возможности должна быть динамическая диаграмма (dynamic view).
-- **Успех:** Для всех TC найдены соответствующие sequence-диаграммы.
-- **Неуспех:** Есть TC без sequence-диаграмм или TC не определены.
+- **Описание:** Каталог TC продукта загружается из Capability API (карточка продукта по alias → `id` → `GET /capability/api/v1/tech-capabilities/product/{id}`, поле `responsibility`). Привязка TC к контейнерам (интерфейсы/операции Products API) не используется. Для каждой TC каталога должна быть dynamic-диаграмма; `code` в деталях — ровно код из API, а `key` диаграммы может совпадать с кодом API или быть без префикса продукта (`MOBILEAPP.0013` ↔ `0013`); добавлять префикс к коду API, в котором его нет, нельзя.
+- **Успех:** Для всех TC каталога найдены соответствующие dynamic-диаграммы.
+- **Неуспех:** Есть TC без dynamic-диаграмм, каталог пуст или недоступен.
 
 ### SQ.02 — Все вызовы содержат HTTP запросы
-- **Описание:** В sequence-диаграммах вызовы с REST-технологиями (HTTP/HTTPS/REST) должны иметь описание в формате `GET/POST/PUT/DELETE/PATCH ...`.
-- **Успех:** Все HTTP-вызовы имеют корректный формат.
-- **Неуспех:** Есть REST-вызовы без корректного HTTP-endpoint в описании.
+- **Описание:** dynamic-диаграммы сопоставляются с TC из каталога продукта (Capability API, `responsibility`; привязка TC к контейнерам не используется) по `key`: точный код API или код без префикса продукта (`MOBILEAPP.0013` ↔ `0013`). `code` в деталях — ровно код из API. На сопоставленных диаграммах связи должны иметь описание в формате `GET/POST/PUT/DELETE/PATCH ...` (фильтр по технологии не применяется). Описание берётся **с dynamicView** (конкретное применение связи), а не из общей связи модели C4.
+- **Успех:** Все вызовы имеют корректный HTTP-метод и путь; dynamicView без TC в каталоге не считается нарушением — для неё добавляется успешная строка-пояснение.
+- **Неуспех:** Есть связи без корректного HTTP-endpoint в описании.
+- **Детали (`details[]`):** `code` — код TC ровно в том виде, в каком его вернул Capability API; `step` — номер шага в sequence-диаграмме (по `order`, иначе позиция); `call` — распознанный вызов `МЕТОД ПУТЬ`; `caller_cmdb` / `callee_cmdb` — CMDB вызывающего и вызываемого продукта; `check` — `true` для корректного вызова, `false` для нарушения. Поле `name` — описание связи с dynamicView **как в диаграмме**, без префиксов и суффиксов; также сохраняется `status`. Для dynamicView, для которой в каталоге нет TC, формируется успешная строка (`code: ""`, `step: 0`, `call`/`caller_cmdb`/`callee_cmdb` пустые, `status: OK`, `check: true`), а в `name` указано: `Отсутствует TC для dynamicView с кодом "<key>" и именем "<title>".` Такие строки не влияют на `isCheck`.
 
 ---
 
-## 5. Диаграммы развёртывания (`deployment.py`)
+## 5. Диаграммы развёртывания (`sdk/deployment_utils.py`)
 
 ### DEP.01 — Наличие хотя бы одного Deployment Environment
 - **Описание:** В модели должны быть deployment nodes с указанием окружения (`environment`).
@@ -129,16 +132,25 @@
 - **Неуспех:** Нет deployment-диаграмм.
 
 ### DEP.03 — Deployment environment соответствует CMDB
-- **Описание:** Узлы развёртывания (VM, k8s namespace) должны соответствовать данным CMDB (через `get_product_infra`).
+- **Описание:** Листовые VM-узлы развёртывания должны соответствовать данным CMDB. Для них выполняется запрос `BeeAtlasAPI.fetch_product_infra_parents` (Products API через FDM Gateway); потомки узлов с `properties.type`, содержащим `k8s`/`vm`, не проверяются.
 - **Успех:** Все узлы найдены в CMDB.
 - **Неуспех:** Есть узлы, не найденные в CMDB.
+- **Нет узлов:** Если узлов для сверки нет, возвращается одна строка `code: DEP.03`, `status: FAIL`, `check: false`.
+- **Детали:** Сначала строки `check: true`, затем `check: false`.
 
 ### DEP.04 — Правильно задана макросегментация
-- **Статус:** Описана в assessments, логика не реализована (TODO).
+- **Статус:** Заглушка; логика не реализована, в агрегат не входит. Эндпоинт `POST /api/v1/ff/dep04` требует `docId` (без него `501`) и возвращает одну строку `status: "stub"`, `check: true`.
+
+### EA.0001 — Приложение имеет выход в интернет
+- **Доступность:** в агрегат попадает только при `include_ea=True`, то есть в `POST /api/v1/fitness-function/local/{docId}`; в `/fdm` и `/dsl2fdm` не входит. Отдельный эндпоинт — `POST /api/v1/ff/ea0001`.
+- **Описание:** Обход поддерева каждого корневого `deploymentEnvironment`; признак выхода в интернет — внешний IP в `properties.ip`, `properties.external_ip` или host `*.beeline.ru` на deployment-узле.
+- **Успех:** Хотя бы на одном стенде найден признак выхода в интернет.
+- **Неуспех:** Ни на одном стенде признака нет (или в модели нет deployment environments).
+- **Детали:** По одной строке на каждый уникальный environment: `code` = environment, `status`/`check` — `OK`/`true` при выходе в интернет, иначе `FAIL`/`false`; сначала стенды с выходом, затем без. Если environment нет — одна строка `code: EA.0001`, `status: FAIL`.
 
 ---
 
-## 6. Контейнерная модель (`container.py`)
+## 6. Контейнерная модель (`sdk/container_utils.py`, `sdk/git_utils.py`)
 
 ### CNT.01 — Наличие в модели контейнеров для системы
 - **Описание:** У целевой системы должны быть контейнеры.
@@ -155,29 +167,68 @@
 - **Успех:** Все связи имеют технологии.
 - **Неуспех:** Есть связи без технологии.
 
-### SEC.01 — Интеграция frontend/api gateway с IDM системой
-- **Описание:** Должна быть связь с одной из IDM-систем (Keycloak, AD FS, ADLDS, FreeIPA и др.).
-- **Список IDM:** MICROSOFT_ACTIVE_DIRECTORY_FEDERATION_SERVICE, RU.DEVOPSTOOLS.KEYCLOAK.PRODLIKE-OPERATION, RU.MICROSERVICES.KEYCLOAK.PROD, RU.DEVOPSTOOLS.ADLDS.PROD, UNIXLDAP, RU.IDP.IDP-PROD, IDP, RU.YDC.FREEIPA-TEST-CL01.VEGA.CLOUD.VIMPELCOM.RU.
-- **Успех:** Найдена интеграция с IDM.
-- **Неуспех:** Связей с IDM нет.
+### SEC.01 — удалена
+- Проверка интеграции с IDM удалена без замены и в агрегат не входит.
 
 ### GIT.01 — Наличие в модели git репозитория
 - **Описание:** Контейнеры (кроме инфраструктурных и external) должны иметь URL с git/nexus/harbor.
 - **Успех:** У всех прикладных контейнеров есть репозиторий.
 - **Неуспех:** Есть контейнеры без git-репозитория.
 
+### PG.01 — PostgreSQL в критичных приложениях
+- **Доступность:** только отдельный эндпоинт `POST /api/v1/ff/pg01`;
+  **синхронная** проверка (`method_synchronous=true`), в агрегат не входит.
+- **Источники:** карточка продукта BeeAtlas
+  `GET /product/api/v2/product/{productCode}/info` (`fetch_product_info_v2`) —
+  поле `critical` и `techProducts[].tech.label`. Workspace/`docId` не нужны.
+- **Логика:** критичность должна быть в диапазоне **0–3**
+  (`CL_0`/`MC_1`/`BC_2`/`BO_3`, названия `0-Core`…`3-Business Operation`), а
+  среди технологий продукта должна встречаться подстрока `postgresql` без
+  учёта регистра.
+- **Детали:** при успехе — технологии PostgreSQL (`code` = id технологии,
+  `name`/`technology` = label, `status: OK`, `check: true`); иначе одна строка
+  `code: PG.01`, `status: FAIL`, `check: false` с причиной.
+- **Ошибки:** при недоступности Products API — `isCheck: false` с причиной
+  «Не удалось получить данные продукта».
+
 ---
 
-## 7. Архитектурные решения (`adr.py`)
+## 7. Архитектурные решения (`sdk/adr_utils.py`)
 
 ### ADR.01 — Наличие хотя бы одного ADR
 - **Описание:** В документации модели должны быть Architecture Decision Records (`documentation.decisions`).
 - **Успех:** Найден хотя бы один ADR.
 - **Неуспех:** ADR не найдены.
 
+### ADR.02 — ADR реализуют назначенные продукту НФТ (LLM)
+- **Доступность:** только отдельный эндпоинт `POST /api/v1/ff/adr02`; в агрегат
+  `/api/v1/fitness-function/local/{docId}`, `/fdm` и `/dsl2fdm` **не входит**.
+- **Режим FF Manager:** асинхронная внешняя проверка (`method_synchronous=false`).
+  Первый POST сразу получает `202`; результат уходит колбэком
+  `POST {FF_MANAGER_URL}/api/v1/ff/webhook` с тем же `callId`.
+- **Источники:** ADR — `documentation.decisions` (как ADR.01); НФТ и паттерны —
+  `GET /product/api/v1/nfr/product?alias={productCode}&branch=main`
+  (только назначенные продукту НФТ, ручные и автоматические).
+- **Логика:** для каждого ADR — один запрос к корпоративной LLM с ADR и всеми
+  назначенными НФТ/паттернами; модель решает, какие НФТ реализует ADR, и
+  описывает реализацию. Вызовы идут параллельно, лимит — `ADR02_CONCURRENCY`.
+- **Детали (`details[]` в webhook):** `adr_code`, `adr_name`, `nfr_code`,
+  `nfr_name`, `check: "True"`, `implementation`; одна строка на реализованную
+  пару ADR–НФТ. ADR без найденных связей в `details` не попадают.
+- **Результат:** webhook `isCheck: true` — только если найдена хотя бы одна
+  пара ADR–НФТ; `isCheck: false` — если ни одной пары не найдено, а также если
+  нет ADR или назначенных НФТ. В этих случаях `details: []`.
+- **Ошибки:** отсутствие `docId` → 501, документ не найден → 404 (как ADR.01);
+  LLM или URL FF Manager не настроены → 503 с `details`
+  `Ошибка взаимодействия с LLM…` / `Ошибка взаимодействия с FF Manager…`.
+  Сбой LLM во время фоновой обработки → webhook `isCheck: false`, `details`
+  `Ошибка взаимодействия с LLM: <причина>. Не удалось проверить ADR: …`.
+  Прочие внутренние сбои → webhook `isCheck: false` с общим текстом, причина
+  только в логе. Логика — [`sdk/adr_nfr_utils.py`](src/src_fitness_functions/sdk/adr_nfr_utils.py), LLM — [`sdk/llm_client.py`](src/src_fitness_functions/sdk/llm_client.py), webhook — [`sdk/ff_manager_client.py`](src/src_fitness_functions/sdk/ff_manager_client.py).
+
 ---
 
-## 8. API и SLA (`api.py`)
+## 8. API и SLA (`sdk/api_utils.py`)
 
 ### API.01 — У приложения есть опубликованные API
 - **Описание:** У приложения должны быть API-интерфейсы с методами (из спецификаций OpenAPI/WSDL/Proto).
@@ -197,19 +248,50 @@
 
 ---
 
-## 9. Архитектурные паттерны (`patterns.py`)
+## 9. Customer Journey (`sdk/cx_utils.py`)
 
-### PAT.01 — Отсутствие антипаттернов (db_link между системами)
-- **Описание:** Проверка по правилу из техрадара (PATTERN.000001). Выявляет антипаттерны, например взаимодействие систем через `db_link`.
-- **Зависимости:** `URL_GRAPH`, `TOKEN_GRAPH`, `URL_TECHRADAR`, `TOKEN_TECHRADAR`.
-- **Успех:** Антипаттерны не найдены.
-- **Неуспех:** Найдены антипаттерны (нарушения правила).
+Проверки CX.01–CX.02 выполняются **по модели** (`model.people`, `model.softwareSystems[].containers[]`),
+а не по View. Логика — [`src/src_fitness_functions/sdk/cx_utils.py`](src/src_fitness_functions/sdk/cx_utils.py);
+«признак UI» у Person — любая relationship к целевой SoftwareSystem или её контейнеру (в любом направлении).
+CX.03 выполняется по внешним API (Products + CX), модель workspace для него не используется.
+
+### CX.01 — Взаимодействие пользователя с системой
+- **Описание:** существует Person со связью (в любом направлении) к целевой системе или её контейнерам.
+- **Успех:** есть хотя бы один UI-Person (по строке на Person).
+- **Неуспех:** нет персон со связью с системой или её контейнерами; либо система не найдена по `productCode`.
+
+### CX.02 — Технологии UI
+- **Описание:** среди контейнеров целевой системы, связанных с Person, есть контейнер, в `technology`
+  которого встречается label из фиксированного списка UI-технологий `_FRONTEND_LABELS`
+  (источник — export_technology xlsx, сектора «Языки» и «Фреймворки и инструменты»):
+  `HTML`, `CSS`, `JavaScript`, `TypeScript`, `jQuery`, `React`, `React Native`, `Angular`, `Vue`,
+  `Next.js`, `GatsbyJS`, `Remix`, `Eleventy`, `Webpack`, `Node.js`, `Jest`, `devexpress`,
+  `Swift`, `Objective-C`, `Kotlin`.
+- **Успех:** есть person-related контейнер с UI-технологией; либо person-related контейнеров нет
+  (проверка не требовалась, `check: true`).
+- **Неуспех:** person-related контейнеры есть, но ни у одного нет UI-технологий.
+
+### CX.03 — Customer Journey на основе BPMN, не черновики
+- **Описание:** у приложения (продукта) есть Customer Journey, построенный на BPMN и не являющийся
+  черновиком. Проверка идёт по внешним API: `GET /product/api/v1/product/{code}` — карточка продукта
+  (из неё берётся `id`), затем `GET /cx/api/cx/v1/product/cj?idProduct={id}&sample=ALL` — список CJ
+  (`BeeAtlasAPI.fetch_product_by_code`, `BeeAtlasAPI.fetch_product_cj`).
+- **Успех:** есть хотя бы один CJ с `bpmn = true` и `draft = false`.
+- **Details:** по строке на **каждый** найденный CJ (`code` = `uniqueIdent`,
+  `publicationStatus` = «Опубликован»/«Черновик» по полю `draft`,
+  `journeyType` = «BPMN»/«BeeAtlas» по полю `bpmn`); `check` строки показывает, подходит ли этот CJ
+  (BPMN и не черновик), поэтому неподходящие CJ остаются в ответе строками с `check: false`.
+- **Неуспех:** ни одного подходящего CJ — в том числе когда все CJ черновики или созданы не из BPMN;
+  либо CJ нет вовсе (одна FAIL-строка); либо продукт не найден по `productCode`.
+- **Примечание:** `docId` принимается для совместимости с контрактом FF, но не используется —
+  документ не запрашивается, содержимое workspace в проверке не участвует (501/404 по документу нет).
 
 ---
 
 ## Структура результата проверки
 
-Каждая проверка возвращает `FitnessStatus`:
+Каждый анализатор возвращает `(is_check, rows)`, а агрегатор — список объектов
+`FitnessStatus`:
 
 | Поле | Описание |
 |------|----------|
@@ -225,9 +307,12 @@
 
 | Система | Назначение |
 |--------|------------|
-| BeeAtlas | Продукты, TC, API, capabilities |
-| TechRadar | Технологии, паттерны |
-| Sparx (URL_SPARX) | Публикация результатов (legacy) |
-| Graph Service | Проверка паттернов (PAT.01) |
-| CMDB | Инфраструктура (DEP.03) |
+| BeeAtlas | Продукты, TC, API, capabilities, TechRadar-каталог |
+| Products API | Карточка продукта (alias → id) для CX.03, PG.01, ADR.02, SQ; инфраструктурные родители для DEP.03 |
+| Capability API | Каталог TC продукта (`responsibility`) для SQ.01–SQ.02, CPB.01 |
+| CX API | Customer Journey продукта для CX.03 |
+| Document Service | Workspace JSON для всех проверок по `docId` |
+| TechRadar | Каталог технологий и протоколов для TECH.01–06, GIT.01 |
+| Sparx (URL_SPARX) | Публикация архитектуры и оценок |
 | FDM DB | Оценки TC (CPB.05) |
+| FF Manager | Результаты проверок |
